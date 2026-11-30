@@ -1,10 +1,11 @@
 ﻿cmake_minimum_required(VERSION 3.21)
 
-project(PlaylinkReceiver VERSION 0.3.0 LANGUAGES CXX)
+project(PlaylinkReceiver VERSION 0.3.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(ENABLE_SRT "Enable real libsrt transport support" OFF)
 option(ENABLE_DECKLINK "Enable Blackmagic DeckLink output module" OFF)
 option(ENABLE_NDI "Enable NDI output module" OFF)
 
@@ -33,7 +34,32 @@ add_executable(PlaylinkReceiver
 
 target_include_directories(PlaylinkReceiver PRIVATE src)
 
+if(ENABLE_SRT)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(SRT QUIET srt)
+    endif()
+    if(SRT_FOUND)
+        target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_SRT)
+        target_include_directories(PlaylinkReceiver PRIVATE ${SRT_INCLUDE_DIRS})
+        target_link_libraries(PlaylinkReceiver PRIVATE ${SRT_LIBRARIES})
+    else()
+        find_path(SRT_INCLUDE_DIR srt/srt.h)
+        find_library(SRT_LIBRARY NAMES srt srt_static)
+        if(SRT_INCLUDE_DIR AND SRT_LIBRARY)
+            target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_SRT)
+            target_include_directories(PlaylinkReceiver PRIVATE ${SRT_INCLUDE_DIR})
+            target_link_libraries(PlaylinkReceiver PRIVATE ${SRT_LIBRARY})
+        else()
+            message(WARNING "ENABLE_SRT is ON, but libsrt headers/library were not found; building without native SRT.")
+        endif()
+    endif()
+endif()
+
 if(WIN32)
     target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_PLATFORM_WINDOWS)
     target_link_libraries(PlaylinkReceiver PRIVATE Crypt32)
+    if(ENABLE_SRT AND PLAYLINK_HAS_SRT)
+        target_link_libraries(PlaylinkReceiver PRIVATE ws2_32)
+    endif()
 endif()

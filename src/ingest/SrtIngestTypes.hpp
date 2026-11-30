@@ -19,6 +19,8 @@ struct SrtIngestConfig {
     std::string host;
     int port = 9998;
     int latencyMs = 120;
+    int recvTimeoutMs = 500;
+    int pbKeyLen = 16; // 0, 16, 24, 32
     std::string passphrase;
     ReconnectPolicy reconnect;
 };
@@ -37,8 +39,10 @@ struct IngestStatus {
     std::string channelId;
     bool active = false;
     bool connected = false;
+    bool nativeSrtEnabled = false;
     int reconnectAttempt = 0;
     int nextRetryDelayMs = 0;
+    std::size_t totalBytesReceived = 0;
     std::string lastMessage;
 };
 
