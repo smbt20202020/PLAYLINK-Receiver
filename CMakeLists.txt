@@ -1,6 +1,6 @@
 ﻿cmake_minimum_required(VERSION 3.21)
 
-project(PlaylinkReceiver VERSION 0.3.1 LANGUAGES CXX)
+project(PlaylinkReceiver VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,10 +26,17 @@ set(INGEST_SOURCES
     src/ingest/SrtIngestEngine.cpp
 )
 
+set(OUTPUT_SOURCES
+    src/output/OutputDevice.hpp
+    src/output/OutputDevices.hpp
+    src/output/OutputDevices.cpp
+)
+
 add_executable(PlaylinkReceiver
     src/main.cpp
     ${CORE_SOURCES}
     ${INGEST_SOURCES}
+    ${OUTPUT_SOURCES}
 )
 
 target_include_directories(PlaylinkReceiver PRIVATE src)
@@ -53,6 +60,28 @@ if(ENABLE_SRT)
         else()
             message(WARNING "ENABLE_SRT is ON, but libsrt headers/library were not found; building without native SRT.")
         endif()
+    endif()
+endif()
+
+if(ENABLE_NDI)
+    find_path(NDI_INCLUDE_DIR Processing.NDI.Lib.h)
+    find_library(NDI_LIBRARY NAMES Processing.NDI.Lib.x64 Processing.NDI.Lib)
+    if(NDI_INCLUDE_DIR AND NDI_LIBRARY)
+        target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_NDI)
+        target_include_directories(PlaylinkReceiver PRIVATE ${NDI_INCLUDE_DIR})
+        target_link_libraries(PlaylinkReceiver PRIVATE ${NDI_LIBRARY})
+    else()
+        message(WARNING "ENABLE_NDI is ON, but NDI SDK headers/library were not found; building NDI output in fallback mode.")
+    endif()
+endif()
+
+if(ENABLE_DECKLINK)
+    find_path(DECKLINK_INCLUDE_DIR DeckLinkAPI.h)
+    if(DECKLINK_INCLUDE_DIR)
+        target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_DECKLINK)
+        target_include_directories(PlaylinkReceiver PRIVATE ${DECKLINK_INCLUDE_DIR})
+    else()
+        message(WARNING "ENABLE_DECKLINK is ON, but DeckLink SDK headers were not found; building DeckLink output in fallback mode.")
     endif()
 endif()
 
