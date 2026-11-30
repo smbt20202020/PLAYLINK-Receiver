@@ -11,6 +11,7 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -21,6 +22,58 @@ std::atomic<bool> g_stopRequested{false};
 
 void HandleSignal(int) {
     g_stopRequested.store(true, std::memory_order_release);
+}
+
+std::string ReadEnvOrDefault(const char* name, const std::string& fallback) {
+    if (name == nullptr || *name == '\0') {
+        return fallback;
+    }
+#if defined(_WIN32)
+    char* rawValue = nullptr;
+    std::size_t len = 0;
+    if (_dupenv_s(&rawValue, &len, name) == 0 && rawValue != nullptr) {
+        std::string result(*rawValue != '\0' ? rawValue : fallback);
+        std::free(rawValue);
+        return result;
+    }
+    return fallback;
+#else
+    const char* rawValue = std::getenv(name);
+    if (rawValue != nullptr && *rawValue != '\0') {
+        return std::string(rawValue);
+    }
+    return fallback;
+#endif
+}
+
+uint16_t ReadPortOrDefault(const char* name, uint16_t fallback) {
+    const std::string raw = ReadEnvOrDefault(name, "");
+    if (raw.empty()) {
+        return fallback;
+    }
+    try {
+        const unsigned long parsed = std::stoul(raw);
+        if (parsed > 0 && parsed <= 65535) {
+            return static_cast<uint16_t>(parsed);
+        }
+    } catch (...) {
+    }
+    return fallback;
+}
+
+int ReadMaxIterationsOrDefault(const char* name, int fallback) {
+    const std::string raw = ReadEnvOrDefault(name, "");
+    if (raw.empty()) {
+        return fallback;
+    }
+    try {
+        const int parsed = std::stoi(raw);
+        if (parsed > 0) {
+            return parsed;
+        }
+    } catch (...) {
+    }
+    return fallback;
 }
 } // namespace
 
@@ -43,12 +96,12 @@ int main() {
 
     ChannelConfig feed1;
     feed1.id = "ch-01";
-    feed1.displayName = "Live Studio Main";
+    feed1.displayName = ReadEnvOrDefault("PLAYLINK_CHANNEL_NAME", "Live Studio Main");
     feed1.enabled = true;
     feed1.transportRole = TransportRole::Caller;
-    feed1.endpointAddress = "198.51.100.25";
-    feed1.endpointPort = 9998;
-    feed1.connectionSecret = "stream-passphrase-key";
+    feed1.endpointAddress = ReadEnvOrDefault("PLAYLINK_SRT_HOST", "198.51.100.25");
+    feed1.endpointPort = ReadPortOrDefault("PLAYLINK_SRT_PORT", 9998);
+    feed1.connectionSecret = ReadEnvOrDefault("PLAYLINK_SRT_PASSPHRASE", "stream-passphrase-key");
     feed1.selectedOutputType = "NDI + GPU Display + DeckLink";
 
     std::string err;
@@ -107,11 +160,11 @@ int main() {
 
     uint64_t polledBytes = 0;
     int consecutiveErrors = 0;
-    constexpr int kMaxIterations = 3;
+    const int maxIterations = ReadMaxIterationsOrDefault("PLAYLINK_MAX_ITERATIONS", 3);
     constexpr int kMaxConsecutiveErrors = 3;
     int exitCode = 0;
 
-    for (int iter = 0; iter < kMaxIterations; ++iter) {
+    for (int iter = 0; iter < maxIterations; ++iter) {
         if (g_stopRequested.load(std::memory_order_acquire)) {
             std::cout << "[INFO] Stop signal received. Exiting loop cleanly." << std::endl;
             break;
