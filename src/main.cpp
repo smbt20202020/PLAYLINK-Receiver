@@ -11,7 +11,6 @@
 #include <iostream>
 #include <string>
 #include <thread>
-#include <vector>
 
 int main() {
     using namespace playlink::core;
@@ -83,46 +82,29 @@ int main() {
         return 1;
     }
 
-    const std::array<uint8_t, 16> fallbackPacket = {
+    const std::array<uint8_t, 16> samplePacket = {
         0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x2A,
         0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80
     };
 
-    uint64_t polledBytes = 0;
+    const uint64_t polledBytes = 0;
     constexpr int kMaxIterations = 3;
 
     for (int iter = 0; iter < kMaxIterations; ++iter) {
-        std::vector<uint8_t> packetBuf(2048);
-        size_t bytesRead = 0;
-        uint64_t ptsMs = static_cast<uint64_t>(iter) * 16;
+        const uint64_t ptsMs = static_cast<uint64_t>(iter) * 16;
 
-        const bool gotLivePacket = ingest.PollPacket("ch-01", packetBuf.data(), packetBuf.size(), bytesRead, ptsMs, err);
-        const uint8_t* decodePtr = nullptr;
-        size_t decodeSize = 0;
-
-        if (gotLivePacket && bytesRead > 0) {
-            polledBytes += static_cast<uint64_t>(bytesRead);
-            decodePtr = packetBuf.data();
-            decodeSize = bytesRead;
-        } else if (iter == 0) {
-            decodePtr = fallbackPacket.data();
-            decodeSize = fallbackPacket.size();
+        DecodedFrame frame;
+        if (!decoder.DecodePacket(samplePacket.data(), samplePacket.size(), ptsMs, frame, err)) {
+            std::cerr << "[FAIL] DecodePacket failed: " << err << std::endl;
+            return 1;
         }
 
-        if (decodePtr != nullptr && decodeSize > 0) {
-            DecodedFrame frame;
-            if (!decoder.DecodePacket(decodePtr, decodeSize, ptsMs, frame, err)) {
-                std::cerr << "[FAIL] DecodePacket failed: " << err << std::endl;
-                return 1;
-            }
-
-            const VideoFrameView frameView = frame.AsView();
-            if (!gpuOut.SendFrame(frameView, err) ||
-                !ndiOut.SendFrame(frameView, err) ||
-                !deckLinkOut.SendFrame(frameView, err)) {
-                std::cerr << "[FAIL] SendFrame failed: " << err << std::endl;
-                return 1;
-            }
+        const VideoFrameView frameView = frame.AsView();
+        if (!gpuOut.SendFrame(frameView, err) ||
+            !ndiOut.SendFrame(frameView, err) ||
+            !deckLinkOut.SendFrame(frameView, err)) {
+            std::cerr << "[FAIL] SendFrame failed: " << err << std::endl;
+            return 1;
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
