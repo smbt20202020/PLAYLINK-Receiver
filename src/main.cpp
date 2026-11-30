@@ -7,6 +7,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -93,21 +94,19 @@ int main() {
 
     for (int iter = 0; iter < kMaxIterations; ++iter) {
         const uint64_t ptsMs = static_cast<uint64_t>(iter) * 16;
-        std::vector<uint8_t> liveBuf(2048);
-        size_t bytesRead = 0;
+        std::vector<unsigned char> liveBuf(2048);
 
-        const bool gotLiveData = false;
-        (void)ingest;
-        (void)liveBuf;
-        (void)bytesRead;
+        std::string pollErr;
+        const int bytesRead = ingest.PollPacket("ch-01", liveBuf.data(), liveBuf.size(), pollErr);
 
         const uint8_t* inputPtr = samplePacket.data();
         size_t inputSize = samplePacket.size();
 
-        if (gotLiveData && bytesRead > 0) {
-            polledBytes += static_cast<uint64_t>(bytesRead);
-            inputPtr = liveBuf.data();
-            inputSize = bytesRead;
+        if (bytesRead > 0) {
+            const size_t validBytes = static_cast<size_t>(bytesRead);
+            polledBytes += static_cast<uint64_t>(validBytes);
+            inputPtr = reinterpret_cast<const uint8_t*>(liveBuf.data());
+            inputSize = validBytes;
         }
 
         DecodedFrame frame;
