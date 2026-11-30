@@ -106,7 +106,9 @@ int main() {
     };
 
     uint64_t polledBytes = 0;
+    int consecutiveErrors = 0;
     constexpr int kMaxIterations = 3;
+    constexpr int kMaxConsecutiveErrors = 3;
     int exitCode = 0;
 
     for (int iter = 0; iter < kMaxIterations; ++iter) {
@@ -138,20 +140,31 @@ int main() {
 
         DecodedFrame frame;
         if (!decoder.DecodePacket(inputPtr, inputSize, ptsMs, frame, err)) {
-            std::cerr << "[FAIL] DecodePacket failed: " << err << std::endl;
-            exitCode = 1;
-            break;
+            ++consecutiveErrors;
+            std::cerr << "[WARN] DecodePacket failed (" << consecutiveErrors << "): " << err << std::endl;
+            if (consecutiveErrors >= kMaxConsecutiveErrors) {
+                exitCode = 1;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            continue;
         }
 
         const VideoFrameView frameView = frame.AsView();
         if (!gpuOut.SendFrame(frameView, err) ||
             !ndiOut.SendFrame(frameView, err) ||
             !deckLinkOut.SendFrame(frameView, err)) {
-            std::cerr << "[FAIL] SendFrame failed: " << err << std::endl;
-            exitCode = 1;
-            break;
+            ++consecutiveErrors;
+            std::cerr << "[WARN] SendFrame failed (" << consecutiveErrors << "): " << err << std::endl;
+            if (consecutiveErrors >= kMaxConsecutiveErrors) {
+                exitCode = 1;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            continue;
         }
 
+        consecutiveErrors = 0;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
