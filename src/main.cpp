@@ -5,8 +5,10 @@
 #include "ingest/SrtIngestEngine.hpp"
 #include "output/OutputDevices.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <csignal>
 #include <cstddef>
@@ -44,6 +46,23 @@ std::string ReadEnvOrDefault(const char* name, const std::string& fallback) {
     }
     return fallback;
 #endif
+}
+
+bool ReadBoolOrDefault(const char* name, bool fallback) {
+    std::string raw = ReadEnvOrDefault(name, "");
+    if (raw.empty()) {
+        return fallback;
+    }
+    std::transform(raw.begin(), raw.end(), raw.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    if (raw == "1" || raw == "true" || raw == "yes" || raw == "on") {
+        return true;
+    }
+    if (raw == "0" || raw == "false" || raw == "no" || raw == "off") {
+        return false;
+    }
+    return fallback;
 }
 
 uint16_t ReadPortOrDefault(const char* name, uint16_t fallback) {
@@ -160,11 +179,12 @@ int main() {
 
     uint64_t polledBytes = 0;
     int consecutiveErrors = 0;
+    const bool runForever = ReadBoolOrDefault("PLAYLINK_RUN_FOREVER", false);
     const int maxIterations = ReadMaxIterationsOrDefault("PLAYLINK_MAX_ITERATIONS", 3);
     constexpr int kMaxConsecutiveErrors = 3;
     int exitCode = 0;
 
-    for (int iter = 0; iter < maxIterations; ++iter) {
+    for (int iter = 0; runForever || iter < maxIterations; ++iter) {
         if (g_stopRequested.load(std::memory_order_acquire)) {
             std::cout << "[INFO] Stop signal received. Exiting loop cleanly." << std::endl;
             break;
