@@ -6,7 +6,9 @@
 #include "output/OutputDevices.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
@@ -14,11 +16,22 @@
 #include <thread>
 #include <vector>
 
+namespace {
+std::atomic<bool> g_stopRequested{false};
+
+void HandleSignal(int) {
+    g_stopRequested.store(true, std::memory_order_release);
+}
+} // namespace
+
 int main() {
     using namespace playlink::core;
     using namespace playlink::ingest;
     using namespace playlink::decode;
     using namespace playlink::output;
+
+    std::signal(SIGINT, HandleSignal);
+    std::signal(SIGTERM, HandleSignal);
 
     AccessControl access("Admin@2026");
     ChannelManager manager(access);
@@ -71,6 +84,7 @@ int main() {
 
     if (!decoder.Initialize(decCfg, err)) {
         std::cerr << "[FAIL] Decoder Initialize failed: " << err << std::endl;
+        ingest.StopStream("ch-01", err);
         return 1;
     }
 
@@ -81,6 +95,8 @@ int main() {
         !ndiOut.Open("PLAYLINK-CH01", err) ||
         !deckLinkOut.Open("DeckLink-8K-Pro-1", err)) {
         std::cerr << "[FAIL] Output Open failed: " << err << std::endl;
+        decoder.Shutdown();
+        ingest.StopStream("ch-01", err);
         return 1;
     }
 
@@ -91,8 +107,20 @@ int main() {
 
     uint64_t polledBytes = 0;
     constexpr int kMaxIterations = 3;
+    int exitCode = 0;
 
     for (int iter = 0; iter < kMaxIterations; ++iter) {
+        if (g_stopRequested.load(std::memory_order_acquire)) {
+            std::cout << "[INFO] Stop signal received. Exiting loop cleanly." << std::endl;
+            break;
+        }
+
+        const ChannelConfig* activeChannel = manager.GetChannel("ch-01");
+        if (activeChannel == nullptr || !activeChannel->enabled) {
+            std::cout << "[INFO] Channel ch-01 disabled or unavailable. Stopping loop." << std::endl;
+            break;
+        }
+
         const uint64_t ptsMs = static_cast<uint64_t>(iter) * 16;
         std::vector<unsigned char> liveBuf(2048);
 
@@ -112,7 +140,8 @@ int main() {
         DecodedFrame frame;
         if (!decoder.DecodePacket(inputPtr, inputSize, ptsMs, frame, err)) {
             std::cerr << "[FAIL] DecodePacket failed: " << err << std::endl;
-            return 1;
+            exitCode = 1;
+            break;
         }
 
         const VideoFrameView frameView = frame.AsView();
@@ -120,7 +149,8 @@ int main() {
             !ndiOut.SendFrame(frameView, err) ||
             !deckLinkOut.SendFrame(frameView, err)) {
             std::cerr << "[FAIL] SendFrame failed: " << err << std::endl;
-            return 1;
+            exitCode = 1;
+            break;
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -131,6 +161,10 @@ int main() {
     ndiOut.Close();
     decoder.Shutdown();
     ingest.StopStream("ch-01", err);
+
+    if (exitCode != 0) {
+        return exitCode;
+    }
 
     std::cout << "PLAYLINK RECEIVER - Live Poll Loop Verification Passed." << std::endl;
     std::cout << "Polled bytes: " << polledBytes
