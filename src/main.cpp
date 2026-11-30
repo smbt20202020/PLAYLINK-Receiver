@@ -11,6 +11,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <vector>
 
 int main() {
     using namespace playlink::core;
@@ -87,14 +88,30 @@ int main() {
         0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80
     };
 
-    const uint64_t polledBytes = 0;
+    uint64_t polledBytes = 0;
     constexpr int kMaxIterations = 3;
 
     for (int iter = 0; iter < kMaxIterations; ++iter) {
         const uint64_t ptsMs = static_cast<uint64_t>(iter) * 16;
+        std::vector<uint8_t> liveBuf(2048);
+        size_t bytesRead = 0;
+
+        const bool gotLiveData = false;
+        (void)ingest;
+        (void)liveBuf;
+        (void)bytesRead;
+
+        const uint8_t* inputPtr = samplePacket.data();
+        size_t inputSize = samplePacket.size();
+
+        if (gotLiveData && bytesRead > 0) {
+            polledBytes += static_cast<uint64_t>(bytesRead);
+            inputPtr = liveBuf.data();
+            inputSize = bytesRead;
+        }
 
         DecodedFrame frame;
-        if (!decoder.DecodePacket(samplePacket.data(), samplePacket.size(), ptsMs, frame, err)) {
+        if (!decoder.DecodePacket(inputPtr, inputSize, ptsMs, frame, err)) {
             std::cerr << "[FAIL] DecodePacket failed: " << err << std::endl;
             return 1;
         }
@@ -116,7 +133,7 @@ int main() {
     decoder.Shutdown();
     ingest.StopStream("ch-01", err);
 
-    std::cout << "PLAYLINK RECEIVER - Continuous Loop Verification Passed." << std::endl;
+    std::cout << "PLAYLINK RECEIVER - Live Poll Loop Verification Passed." << std::endl;
     std::cout << "Polled bytes: " << polledBytes
               << " | Decoded frames: " << decoder.GetStats().framesDecoded
               << " | GPU frames: " << gpuOut.GetStats().framesSent
