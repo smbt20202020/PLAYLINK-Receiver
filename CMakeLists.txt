@@ -32,6 +32,11 @@ src/decode/FrameDecoder.hpp
 src/decode/FrameDecoder.cpp
 )
 
+set(DECODE_SOURCES
+    src/decode/FrameDecoder.hpp
+    src/decode/FrameDecoder.cpp
+)
+
 set(OUTPUT_SOURCES
 src/output/OutputDevice.hpp
 src/output/OutputDevices.hpp
@@ -39,6 +44,11 @@ src/output/OutputDevices.cpp
 )
 
 add_executable(PlaylinkReceiver
+    src/main.cpp
+    ${CORE_SOURCES}
+    ${INGEST_SOURCES}
+    ${DECODE_SOURCES}
+    ${OUTPUT_SOURCES}
 src/main.cpp
 ${CORE_SOURCES}
 ${INGEST_SOURCES}
