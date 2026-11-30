@@ -26,6 +26,11 @@ set(INGEST_SOURCES
     src/ingest/SrtIngestEngine.cpp
 )
 
+set(DECODE_SOURCES
+    src/decode/FrameDecoder.hpp
+    src/decode/FrameDecoder.cpp
+)
+
 set(OUTPUT_SOURCES
     src/output/OutputDevice.hpp
     src/output/OutputDevices.hpp
@@ -36,6 +41,7 @@ add_executable(PlaylinkReceiver
     src/main.cpp
     ${CORE_SOURCES}
     ${INGEST_SOURCES}
+    ${DECODE_SOURCES}
     ${OUTPUT_SOURCES}
 )
 

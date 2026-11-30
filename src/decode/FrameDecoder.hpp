@@ -1,0 +1,68 @@
+﻿#pragma once
+
+#include "output/OutputDevice.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace playlink::decode {
+
+enum class CodecKind {
+    H264,
+    Hevc,
+    RawPassthrough
+};
+
+struct DecoderConfig {
+    CodecKind codec = CodecKind::H264;
+    int width = 1920;
+    int height = 1080;
+    int fpsNum = 60;
+    int fpsDen = 1;
+    bool preferHardwareAccel = true;
+};
+
+struct DecodedFrame {
+    std::vector<uint8_t> pixels;
+    int width = 1920;
+    int height = 1080;
+    int fpsNum = 60;
+    int fpsDen = 1;
+    uint64_t pts = 0;
+
+    playlink::output::VideoFrameView AsView() const {
+        playlink::output::VideoFrameView view;
+        view.data = pixels.empty() ? nullptr : pixels.data();
+        view.sizeBytes = pixels.size();
+        view.width = width;
+        view.height = height;
+        view.fpsNum = fpsNum;
+        view.fpsDen = fpsDen;
+        view.pts = pts;
+        return view;
+    }
+};
+
+struct DecoderStats {
+    bool initialized = false;
+    bool hardwareAccelActive = false;
+    uint64_t packetsConsumed = 0;
+    uint64_t framesDecoded = 0;
+    std::string lastError;
+};
+
+class FrameDecoder {
+public:
+    bool Initialize(const DecoderConfig& config, std::string& outError);
+    bool DecodePacket(const uint8_t* packetData, std::size_t packetSize, uint64_t pts, DecodedFrame& outFrame, std::string& outError);
+    void Shutdown();
+    DecoderStats GetStats() const { return stats_; }
+
+private:
+    DecoderConfig config_;
+    DecoderStats stats_;
+};
+
+} // namespace playlink::decode

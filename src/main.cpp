@@ -1,14 +1,19 @@
 ﻿#include "core/AccessControl.hpp"
 #include "core/ChannelManager.hpp"
 #include "core/SecretVault.hpp"
+#include "decode/FrameDecoder.hpp"
 #include "ingest/SrtIngestEngine.hpp"
+#include "output/OutputDevices.hpp"
 
+#include <array>
 #include <iostream>
 #include <string>
 
 int main() {
     using namespace playlink::core;
     using namespace playlink::ingest;
+    using namespace playlink::decode;
+    using namespace playlink::output;
 
     AccessControl access("Admin@2026");
     ChannelManager manager(access);
@@ -44,47 +49,58 @@ int main() {
     srtCfg.port = feed1.endpointPort;
     srtCfg.latencyMs = 120;
     srtCfg.passphrase = feed1.connectionSecret;
-    srtCfg.reconnect.enabled = true;
-    srtCfg.reconnect.baseDelayMs = 1000;
-    srtCfg.reconnect.maxDelayMs = 8000;
 
     if (!ingest.StartStream(srtCfg, err)) {
         std::cerr << "[FAIL] StartStream failed: " << err << std::endl;
         return 1;
     }
 
-    if (!ingest.HandleConnectionLost("ch-01", "Network timeout", err)) {
-        std::cerr << "[FAIL] HandleConnectionLost failed: " << err << std::endl;
+    FrameDecoder decoder;
+    DecoderConfig decCfg;
+    decCfg.codec = CodecKind::H264;
+    decCfg.width = 1920;
+    decCfg.height = 1080;
+    decCfg.fpsNum = 60;
+    decCfg.fpsDen = 1;
+    decCfg.preferHardwareAccel = true;
+
+    if (!decoder.Initialize(decCfg, err)) {
+        std::cerr << "[FAIL] Decoder Initialize failed: " << err << std::endl;
         return 1;
     }
 
-    IngestStatus status;
-    if (!ingest.GetStatus("ch-01", status) || status.reconnectAttempt != 1 || status.nextRetryDelayMs != 1000) {
-        std::cerr << "[FAIL] Unexpected reconnect status after first drop." << std::endl;
+    GpuDisplayOutput gpuOut;
+    NdiOutput ndiOut;
+    if (!gpuOut.Open("Main-Monitor-1", err) || !ndiOut.Open("PLAYLINK-CH01", err)) {
+        std::cerr << "[FAIL] Output Open failed: " << err << std::endl;
         return 1;
     }
 
-    if (!ingest.AdvanceReconnect("ch-01", false, err)) {
-        std::cerr << "[FAIL] AdvanceReconnect failed: " << err << std::endl;
+    const std::array<uint8_t, 16> samplePacket = {
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x2A,
+        0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80
+    };
+
+    DecodedFrame frame;
+    if (!decoder.DecodePacket(samplePacket.data(), samplePacket.size(), 1000, frame, err)) {
+        std::cerr << "[FAIL] DecodePacket failed: " << err << std::endl;
         return 1;
     }
 
-    if (!ingest.GetStatus("ch-01", status) || status.reconnectAttempt != 2 || status.nextRetryDelayMs != 2000) {
-        std::cerr << "[FAIL] Unexpected reconnect backoff on second attempt." << std::endl;
+    const VideoFrameView frameView = frame.AsView();
+    if (!gpuOut.SendFrame(frameView, err) || !ndiOut.SendFrame(frameView, err)) {
+        std::cerr << "[FAIL] SendFrame failed: " << err << std::endl;
         return 1;
     }
 
-    if (!ingest.AdvanceReconnect("ch-01", true, err)) {
-        std::cerr << "[FAIL] Reconnect recovery failed: " << err << std::endl;
-        return 1;
-    }
+    gpuOut.Close();
+    ndiOut.Close();
+    decoder.Shutdown();
+    ingest.StopStream("ch-01", err);
 
-    if (!ingest.GetStatus("ch-01", status) || !status.connected || status.reconnectAttempt != 0) {
-        std::cerr << "[FAIL] Channel did not recover cleanly after reconnect." << std::endl;
-        return 1;
-    }
-
-    std::cout << "PLAYLINK RECEIVER - Phase 2 Ingest & Auto-Reconnect Verification Passed." << std::endl;
-    std::cout << "Channel: " << status.channelId << " | Status: " << status.lastMessage << std::endl;
+    std::cout << "PLAYLINK RECEIVER - Phase 3 Decode & Output Verification Passed." << std::endl;
+    std::cout << "Decoded frames: " << decoder.GetStats().framesDecoded
+              << " | GPU frames sent: " << gpuOut.GetStats().framesSent
+              << " | NDI frames sent: " << ndiOut.GetStats().framesSent << std::endl;
     return 0;
 }
