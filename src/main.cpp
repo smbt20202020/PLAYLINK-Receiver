@@ -115,9 +115,8 @@ int main() {
             break;
         }
 
-        const ChannelConfig* activeChannel = manager.GetChannel("ch-01");
-        if (activeChannel == nullptr || !activeChannel->enabled) {
-            std::cout << "[INFO] Channel ch-01 disabled or unavailable. Stopping loop." << std::endl;
+        if (!feed1.enabled) {
+            std::cout << "[INFO] Channel ch-01 disabled. Stopping loop." << std::endl;
             break;
         }
 
