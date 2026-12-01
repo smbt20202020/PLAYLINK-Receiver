@@ -106,11 +106,15 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
     }
 #endif
 
-    status_.connected = true;
-    status_.lastMessage = IsNativeSrtCompiled() ? "SRT socket active" : "Stream active (stub mode)";
+    status_.connected = (config.role == playlink::core::TransportRole::Caller);
+    status_.lastMessage = status_.connected ? "SRT caller connected" : "SRT listener waiting for caller";
 
-    channelManager_.SetChannelConnected(config.channelId, true);
-    EmitEvent(IngestEventType::Connected, status_);
+    channelManager_.SetChannelConnected(config.channelId, status_.connected);
+    if (status_.connected) {
+        EmitEvent(IngestEventType::Connected, status_);
+    } else {
+        EmitEvent(IngestEventType::Starting, status_);
+    }
     return true;
 }
 
@@ -159,6 +163,11 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
                 return 0;
             }
             socketHandle_ = static_cast<int>(accepted);
+            status_.connected = true;
+            status_.lastMessage = "SRT client accepted";
+            channelManager_.SetChannelConnected(channelId, true);
+            channelManager_.SetChannelState(channelId, playlink::core::ChannelRunState::Running);
+            EmitEvent(IngestEventType::Connected, status_);
         } else {
             outError = "SRT socket is not open.";
             return -1;
