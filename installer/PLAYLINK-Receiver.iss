@@ -4,7 +4,7 @@
 #define StageDir "..\\stage"
 
 [Setup]
-AppId={{7A1C7C91-7A1E-4C43-9E91-PLAYLINK0001}
+AppId={{7A1C7C91-7A1E-4C43-9E91-5F1A2B3C4D5E}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
