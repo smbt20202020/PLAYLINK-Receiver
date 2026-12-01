@@ -1,0 +1,57 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#if defined(PLAYLINK_HAS_FFMPEG)
+struct AVFormatContext;
+struct AVIOContext;
+struct AVPacket;
+#endif
+
+namespace playlink::ingest {
+
+using TransportReadCallback = std::function<int(uint8_t*, int, std::string&)>;
+
+struct DemuxedVideoPacket {
+    std::vector<uint8_t> data;
+    int streamIndex = -1;
+    int width = 0;
+    int height = 0;
+    int codecId = 0;
+    int64_t pts = 0;
+    int64_t dts = 0;
+    int64_t duration = 0;
+    int timeBaseNum = 0;
+    int timeBaseDen = 1;
+};
+
+class MpegTsDemuxer {
+public:
+    MpegTsDemuxer() = default;
+    ~MpegTsDemuxer();
+    MpegTsDemuxer(const MpegTsDemuxer&) = delete;
+    MpegTsDemuxer& operator=(const MpegTsDemuxer&) = delete;
+
+    bool Open(TransportReadCallback reader, std::string& outError);
+    bool ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::string& outError);
+    void Close();
+    bool IsOpen() const { return opened_; }
+
+private:
+#if defined(PLAYLINK_HAS_FFMPEG)
+    static int ReadCallback(void* opaque, uint8_t* buffer, int bufferSize);
+    int ReadTransport(uint8_t* buffer, int bufferSize);
+    AVFormatContext* formatContext_ = nullptr;
+    AVIOContext* ioContext_ = nullptr;
+    AVPacket* packet_ = nullptr;
+#endif
+    TransportReadCallback reader_;
+    std::string callbackError_;
+    int videoStreamIndex_ = -1;
+    bool opened_ = false;
+};
+
+} // namespace playlink::ingest
