@@ -70,6 +70,17 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
         return false;
     }
 
+#if !defined(PLAYLINK_HAS_SRT)
+    outError = "Native libsrt support is not included in this build. No SRT connection was opened.";
+    status_.channelId = config.channelId;
+    status_.active = false;
+    status_.connected = false;
+    status_.nativeSrtEnabled = false;
+    status_.lastMessage = outError;
+    EmitEvent(IngestEventType::Failed, status_);
+    return false;
+#endif
+
     if (!channelManager_.StartChannel(config.channelId, outError)) {
         return false;
     }
@@ -173,7 +184,8 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
 #else
     (void)buffer;
     (void)capacity;
-    return 0;
+    outError = "Native libsrt support is unavailable in this build.";
+    return -1;
 #endif
 }
 
@@ -253,8 +265,8 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
     socketHandle_ = static_cast<int>(sock);
     return true;
 #else
-    (void)outError;
-    return true;
+    outError = "Native libsrt support is unavailable in this build.";
+    return false;
 #endif
 }
 
@@ -336,18 +348,8 @@ bool SrtIngestEngine::AdvanceReconnect(const std::string& channelId, bool simula
     }
     return HandleConnectionLost(channelId, openErr, outError);
 #else
-    if (simulateSuccess) {
-        status_.connected = true;
-        status_.reconnectAttempt = 0;
-        status_.nextRetryDelayMs = 0;
-        status_.lastMessage = "Reconnected";
-        channelManager_.SetChannelConnected(channelId, true);
-        channelManager_.SetChannelState(channelId, playlink::core::ChannelRunState::Running);
-        EmitEvent(IngestEventType::Connected, status_);
-        return true;
-    }
-
-    return HandleConnectionLost(channelId, "Reconnect attempt failed", outError);
+    (void)simulateSuccess;
+    return HandleConnectionLost(channelId, "Native libsrt support is unavailable in this build.", outError);
 #endif
 }
 
