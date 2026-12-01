@@ -24,6 +24,10 @@ struct DecoderConfig {
     int height = 1080;
     int fpsNum = 60;
     int fpsDen = 1;
+    // Optional packet timestamp time base from the demuxed input stream.
+    // Zero values preserve the legacy reciprocal-frame-rate fallback.
+    int timeBaseNum = 0;
+    int timeBaseDen = 0;
     bool preferHardwareAccel = false;
 };
 
