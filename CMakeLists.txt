@@ -1,131 +1,94 @@
 cmake_minimum_required(VERSION 3.21)
-
-project(PlaylinkReceiver VERSION 0.5.0 LANGUAGES CXX)
+project(PlaylinkReceiver VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-option(ENABLE_SRT "Enable real libsrt transport support" OFF)
-option(ENABLE_FFMPEG "Enable real FFmpeg video decoding support" OFF)
-option(ENABLE_DECKLINK "Enable Blackmagic DeckLink output module" OFF)
-option(ENABLE_NDI "Enable NDI output module" OFF)
+option(ENABLE_NDI "Enable NDI video/audio output" OFF)
+option(ENABLE_DECKLINK "Enable Blackmagic DeckLink SDI output" OFF)
 
-set(PLAYLINK_SRT_ROOT "" CACHE PATH "Optional root path for libsrt")
-set(PLAYLINK_FFMPEG_ROOT "" CACHE PATH "Optional root path for FFmpeg")
-set(PLAYLINK_NDI_ROOT "" CACHE PATH "Optional root path for NDI SDK")
-set(PLAYLINK_DECKLINK_ROOT "" CACHE PATH "Optional root path for Blackmagic DeckLink SDK")
+# تحديد مسار Dear ImGui
+if(DEFINED ENV{IMGUI_DIR})
+    set(IMGUI_ROOT "$ENV{IMGUI_DIR}")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
+    set(IMGUI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
+elseif(EXISTS "C:/imgui")
+    set(IMGUI_ROOT "C:/imgui")
+endif()
 
-set(CORE_SOURCES
-    src/core/ChannelProfile.hpp
-    src/core/ChannelProfile.cpp
-    src/core/AccessControl.hpp
-    src/core/AccessControl.cpp
-    src/core/SecretVault.hpp
-    src/core/SecretVault.cpp
-    src/core/ChannelManager.hpp
-    src/core/ChannelManager.cpp
+if(NOT DEFINED IMGUI_ROOT OR NOT EXISTS "${IMGUI_ROOT}/imgui.h")
+    message(FATAL_ERROR "Dear ImGui not found. Set IMGUI_DIR or place ImGui in third_party/imgui or C:/imgui.")
+endif()
+
+set(IMGUI_SOURCES
+    "${IMGUI_ROOT}/imgui.cpp"
+    "${IMGUI_ROOT}/imgui_draw.cpp"
+    "${IMGUI_ROOT}/imgui_tables.cpp"
+    "${IMGUI_ROOT}/imgui_widgets.cpp"
+    "${IMGUI_ROOT}/backends/imgui_impl_win32.cpp"
+    "${IMGUI_ROOT}/backends/imgui_impl_dx11.cpp"
 )
 
-set(INGEST_SOURCES
-    src/ingest/SrtIngestTypes.hpp
-    src/ingest/SrtIngestEngine.hpp
-    src/ingest/SrtIngestEngine.cpp
-)
-
-set(DECODE_SOURCES
-    src/decode/FrameDecoder.hpp
-    src/decode/FrameDecoder.cpp
-)
-
-set(OUTPUT_SOURCES
-    src/output/OutputDevice.hpp
-    src/output/OutputDevices.hpp
-    src/output/OutputDevices.cpp
-)
-
-add_executable(PlaylinkReceiver
+add_executable(PlaylinkReceiver WIN32
     src/main.cpp
-    ${CORE_SOURCES}
-    ${INGEST_SOURCES}
-    ${DECODE_SOURCES}
-    ${OUTPUT_SOURCES}
+    ${IMGUI_SOURCES}
 )
 
-target_include_directories(PlaylinkReceiver PRIVATE src)
+target_include_directories(PlaylinkReceiver PRIVATE
+    "${IMGUI_ROOT}"
+    "${IMGUI_ROOT}/backends"
+)
 
-set(PLAYLINK_ACTIVE_SRT OFF)
-set(PLAYLINK_ACTIVE_FFMPEG OFF)
-set(PLAYLINK_ACTIVE_NDI OFF)
-set(PLAYLINK_ACTIVE_DECKLINK OFF)
+# ربط FFmpeg
+if(DEFINED ENV{FFMPEG_ROOT})
+    set(FFMPEG_DIR "$ENV{FFMPEG_ROOT}")
+elseif(EXISTS "C:/ffmpeg")
+    set(FFMPEG_DIR "C:/ffmpeg")
+endif()
 
-if(ENABLE_SRT)
-    find_package(PkgConfig QUIET)
-    if(PkgConfig_FOUND)
-        pkg_check_modules(SRT QUIET srt)
-    endif()
-    if(SRT_FOUND)
-        set(PLAYLINK_ACTIVE_SRT ON)
-        target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_SRT)
-        target_include_directories(PlaylinkReceiver PRIVATE ${SRT_INCLUDE_DIRS})
-        target_link_libraries(PlaylinkReceiver PRIVATE ${SRT_LIBRARIES})
-    else()
-        find_path(SRT_INCLUDE_DIR srt/srt.h HINTS "${PLAYLINK_SRT_ROOT}/include")
-        find_library(SRT_LIBRARY NAMES srt srt_static HINTS "${PLAYLINK_SRT_ROOT}/lib")
-        if(SRT_INCLUDE_DIR AND SRT_LIBRARY)
-            set(PLAYLINK_ACTIVE_SRT ON)
-            target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_SRT)
-            target_include_directories(PlaylinkReceiver PRIVATE ${SRT_INCLUDE_DIR})
-            target_link_libraries(PlaylinkReceiver PRIVATE ${SRT_LIBRARY})
+if(DEFINED FFMPEG_DIR AND EXISTS "${FFMPEG_DIR}/include")
+    target_include_directories(PlaylinkReceiver PRIVATE "${FFMPEG_DIR}/include")
+    target_link_directories(PlaylinkReceiver PRIVATE "${FFMPEG_DIR}/lib")
+    target_link_libraries(PlaylinkReceiver PRIVATE
+        avformat
+        avcodec
+        avutil
+        swscale
+        swresample
+    )
+endif()
+
+# مكتبات Windows و DirectX 11
+if(WIN32)
+    target_link_libraries(PlaylinkReceiver PRIVATE
+        d3d11
+        dxgi
+        ws2_32
+        Crypt32
+        ole32
+        shell32
+    )
+endif()
+
+# ربط NDI SDK عند التفعيل
+if(ENABLE_NDI)
+    target_compile_definitions(PlaylinkReceiver PRIVATE ENABLE_NDI=1)
+    if(DEFINED ENV{NDI_SDK_DIR})
+        target_include_directories(PlaylinkReceiver PRIVATE "$ENV{NDI_SDK_DIR}/include")
+        if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+            target_link_directories(PlaylinkReceiver PRIVATE "$ENV{NDI_SDK_DIR}/lib/x64")
+            target_link_libraries(PlaylinkReceiver PRIVATE Processing.NDI.Lib.x64)
         else()
-            message(WARNING "ENABLE_SRT is ON, but libsrt headers/library were not found; building without native SRT.")
+            target_link_directories(PlaylinkReceiver PRIVATE "$ENV{NDI_SDK_DIR}/lib/x86")
+            target_link_libraries(PlaylinkReceiver PRIVATE Processing.NDI.Lib.x86)
         endif()
     endif()
 endif()
 
-if(ENABLE_FFMPEG)
-    find_path(FFMPEG_INCLUDE_DIR libavcodec/avcodec.h HINTS "${PLAYLINK_FFMPEG_ROOT}/include")
-    find_library(AVCODEC_LIBRARY NAMES avcodec HINTS "${PLAYLINK_FFMPEG_ROOT}/lib")
-    find_library(AVUTIL_LIBRARY NAMES avutil HINTS "${PLAYLINK_FFMPEG_ROOT}/lib")
-    if(FFMPEG_INCLUDE_DIR AND AVCODEC_LIBRARY AND AVUTIL_LIBRARY)
-        set(PLAYLINK_ACTIVE_FFMPEG ON)
-        target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_FFMPEG)
-        target_include_directories(PlaylinkReceiver PRIVATE ${FFMPEG_INCLUDE_DIR})
-        target_link_libraries(PlaylinkReceiver PRIVATE ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY})
-    else()
-        message(WARNING "ENABLE_FFMPEG is ON, but FFmpeg headers/libraries were not found; building decoder in fallback mode.")
-    endif()
-endif()
-
-if(ENABLE_NDI)
-    find_path(NDI_INCLUDE_DIR Processing.NDI.Lib.h HINTS "${PLAYLINK_NDI_ROOT}/include")
-    find_library(NDI_LIBRARY NAMES Processing.NDI.Lib.x64 Processing.NDI.Lib HINTS "${PLAYLINK_NDI_ROOT}/lib/x64" "${PLAYLINK_NDI_ROOT}/lib")
-    if(NDI_INCLUDE_DIR AND NDI_LIBRARY)
-        set(PLAYLINK_ACTIVE_NDI ON)
-        target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_NDI)
-        target_include_directories(PlaylinkReceiver PRIVATE ${NDI_INCLUDE_DIR})
-        target_link_libraries(PlaylinkReceiver PRIVATE ${NDI_LIBRARY})
-    else()
-        message(WARNING "ENABLE_NDI is ON, but NDI SDK headers/library were not found; building NDI output in fallback mode.")
-    endif()
-endif()
-
+# ربط Blackmagic DeckLink SDK عند التفعيل
 if(ENABLE_DECKLINK)
-    find_path(DECKLINK_INCLUDE_DIR DeckLinkAPI.h HINTS "${PLAYLINK_DECKLINK_ROOT}/Win/include" "${PLAYLINK_DECKLINK_ROOT}/include")
-    if(DECKLINK_INCLUDE_DIR)
-        set(PLAYLINK_ACTIVE_DECKLINK ON)
-        target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_DECKLINK)
-        target_include_directories(PlaylinkReceiver PRIVATE ${DECKLINK_INCLUDE_DIR})
-    else()
-        message(WARNING "ENABLE_DECKLINK is ON, but DeckLink SDK headers were not found; building DeckLink output in fallback mode.")
+    target_compile_definitions(PlaylinkReceiver PRIVATE ENABLE_DECKLINK=1)
+    if(DEFINED ENV{DECKLINK_SDK_DIR})
+        target_include_directories(PlaylinkReceiver PRIVATE "$ENV{DECKLINK_SDK_DIR}/Win/include")
     endif()
 endif()
-
-if(WIN32)
-    target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_PLATFORM_WINDOWS)
-    target_link_libraries(PlaylinkReceiver PRIVATE Crypt32)
-    if(ENABLE_SRT AND PLAYLINK_ACTIVE_SRT)
-        target_link_libraries(PlaylinkReceiver PRIVATE ws2_32)
-    endif()
-endif()
-
-message(STATUS "PlaylinkReceiver modules -> SRT=${PLAYLINK_ACTIVE_SRT} (opt=${ENABLE_SRT}), FFMPEG=${PLAYLINK_ACTIVE_FFMPEG} (opt=${ENABLE_FFMPEG}), NDI=${PLAYLINK_ACTIVE_NDI} (opt=${ENABLE_NDI}), DECKLINK=${PLAYLINK_ACTIVE_DECKLINK} (opt=${ENABLE_DECKLINK})")
