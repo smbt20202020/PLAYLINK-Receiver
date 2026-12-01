@@ -1,8 +1,30 @@
-﻿#include "decode/FrameDecoder.hpp"
+#include "decode/FrameDecoder.hpp"
 
 #include <cstring>
 
+#if defined(PLAYLINK_HAS_FFMPEG)
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/avutil.h>
+}
+#endif
+
 namespace playlink::decode {
+
+#if defined(PLAYLINK_HAS_FFMPEG)
+namespace {
+AVCodecID MapCodecId(CodecKind codec) {
+    switch (codec) {
+        case CodecKind::H264:
+            return AV_CODEC_ID_H264;
+        case CodecKind::HEVC:
+            return AV_CODEC_ID_HEVC;
+        default:
+            return AV_CODEC_ID_H264;
+    }
+}
+} // namespace
+#endif
 
 bool FrameDecoder::Initialize(const DecoderConfig& config, std::string& outError) {
     outError.clear();
@@ -16,6 +38,36 @@ bool FrameDecoder::Initialize(const DecoderConfig& config, std::string& outError
         stats_.lastError = outError;
         return false;
     }
+
+#if defined(PLAYLINK_HAS_FFMPEG)
+    const AVCodec* codec = avcodec_find_decoder(MapCodecId(config.codec));
+    if (codec == nullptr) {
+        outError = "FFmpeg decoder codec not found.";
+        stats_.lastError = outError;
+        return false;
+    }
+
+    AVCodecContext* ctx = avcodec_alloc_context3(codec);
+    if (ctx == nullptr) {
+        outError = "Failed to allocate FFmpeg AVCodecContext.";
+        stats_.lastError = outError;
+        return false;
+    }
+
+    ctx->width = config.width;
+    ctx->height = config.height;
+    ctx->framerate = AVRational{config.fpsNum, config.fpsDen};
+
+    if (avcodec_open2(ctx, codec, nullptr) < 0) {
+        avcodec_free_context(&ctx);
+        outError = "Failed to open FFmpeg codec context.";
+        stats_.lastError = outError;
+        return false;
+    }
+
+    // تحرير السياق الفحصي مؤقتاً حتى يُدار عمر الكائن داخل FrameDecoder في خطوة لاحقة
+    avcodec_free_context(&ctx);
+#endif
 
     config_ = config;
     stats_.initialized = true;
@@ -45,7 +97,7 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData,
 
     ++stats_.packetsConsumed;
 
-    // إطار تشغيلي مبدئي جاهز للربط المباشر مع FFmpeg/NVDEC في المرحلة التالية
+    // إطار تشغيلي مبدئي مضمون مع إمكانية تفعيل مسار FFmpeg الكامل بعد ربط السياق
     const std::size_t payloadSize = packetSize < 256 ? packetSize : 256;
     outFrame.pixels.resize(payloadSize);
     std::memcpy(outFrame.pixels.data(), packetData, payloadSize);
