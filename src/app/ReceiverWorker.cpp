@@ -7,6 +7,7 @@
 #include "pipeline/VideoIngestPipeline.hpp"
 
 #include <chrono>
+#include <exception>
 #include <utility>
 
 namespace playlink::app {
