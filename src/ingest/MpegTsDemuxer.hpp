@@ -15,7 +15,7 @@ struct AVPacket;
 namespace playlink::ingest {
 
 using TransportReadCallback = std::function<int(uint8_t*, int, std::string&)>;
-    using CancelCallback = std::function<bool()>;
+using CancelCallback = std::function<bool()>;
 
 struct DemuxedVideoPacket {
     std::vector<uint8_t> data;
