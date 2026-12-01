@@ -137,9 +137,12 @@ void StartWorker(HWND hwnd) {
 
     g_worker = std::make_unique<playlink::app::ReceiverWorker>();
     std::string error;
+    playlink::app::ReceiverOutputConfig outputConfig;
+    outputConfig.ndiEnabled = IsDlgButtonChecked(hwnd, ID_NDI) == BST_CHECKED;
+    outputConfig.ndiName = "PLAYLINK Receiver";
     const HWND target = hwnd;
     const bool started = g_worker->Start(
-        std::move(config),
+        std::move(config), std::move(outputConfig),
         [target](const std::string& message) {
             auto* wide = new std::wstring(Utf8ToWide(message));
             if (!PostMessageW(target, WM_APP_STATUS, 0, reinterpret_cast<LPARAM>(wide))) {
@@ -231,7 +234,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 
         AddControl(hwnd, L"BUTTON", L"Video outputs (device routing integration pending)",
                    BS_GROUPBOX, 24, 315, 690, 100);
-        AddControl(hwnd, L"BUTTON", L"NDI output", BS_AUTOCHECKBOX | WS_DISABLED, 48, 350, 150, 26, ID_NDI);
+        AddControl(hwnd, L"BUTTON", L"NDI output", BS_AUTOCHECKBOX, 48, 350, 150, 26, ID_NDI);
+#if !defined(PLAYLINK_HAS_NDI)
+        EnableWindow(GetDlgItem(hwnd, ID_NDI), FALSE);
+#endif
         AddControl(hwnd, L"BUTTON", L"DeckLink SDI output", BS_AUTOCHECKBOX | WS_DISABLED, 230, 350, 190, 26, ID_SDI);
         AddLabel(hwnd, L"Install device drivers and NDI runtime separately; output controls are not active yet.",
                  48, 382, 635, 22);
