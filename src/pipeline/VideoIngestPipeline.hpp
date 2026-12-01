@@ -1,0 +1,34 @@
+#pragma once
+
+#include "decode/FrameDecoder.hpp"
+#include "ingest/MpegTsDemuxer.hpp"
+#include "ingest/SrtIngestEngine.hpp"
+
+#include <string>
+
+namespace playlink::pipeline {
+
+// Connects an active SRT channel to MPEG-TS demuxing and FFmpeg video decode.
+// Open/ReadFrame are worker-thread operations and must not run on the UI thread.
+class VideoIngestPipeline {
+public:
+    explicit VideoIngestPipeline(ingest::SrtIngestEngine& ingestEngine);
+    ~VideoIngestPipeline();
+
+    VideoIngestPipeline(const VideoIngestPipeline&) = delete;
+    VideoIngestPipeline& operator=(const VideoIngestPipeline&) = delete;
+
+    bool Open(const std::string& channelId, std::string& outError);
+    bool ReadFrame(decode::DecodedFrame& outFrame, std::string& outError);
+    void Close();
+    bool IsOpen() const { return opened_; }
+
+private:
+    ingest::SrtIngestEngine& ingestEngine_;
+    ingest::MpegTsDemuxer demuxer_;
+    decode::FrameDecoder decoder_;
+    std::string channelId_;
+    bool opened_ = false;
+};
+
+} // namespace playlink::pipeline
