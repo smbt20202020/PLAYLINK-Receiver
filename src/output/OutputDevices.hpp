@@ -50,6 +50,7 @@ private:
 
 class DeckLinkOutput final : public IOutputDevice {
 public:
+    static bool EnumerateDevices(std::vector<std::string>& devices, std::string& outError);
     OutputKind Kind() const override { return OutputKind::DeckLink; }
     bool Open(const std::string& targetId, std::string& outError) override;
     bool SendFrame(const VideoFrameView& frame, std::string& outError) override;
