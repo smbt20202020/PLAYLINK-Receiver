@@ -4,6 +4,7 @@
 #include "ingest/MpegTsDemuxer.hpp"
 #include "ingest/SrtIngestEngine.hpp"
 
+#include <optional>
 #include <string>
 
 namespace playlink::pipeline {
@@ -28,6 +29,7 @@ private:
     ingest::MpegTsDemuxer demuxer_;
     decode::FrameDecoder decoder_;
     std::string channelId_;
+    std::optional<ingest::DemuxedVideoPacket> pendingPacket_;
     bool opened_ = false;
 };
 
