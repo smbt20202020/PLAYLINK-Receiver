@@ -5,6 +5,7 @@
 #include "core/ChannelProfile.hpp"
 #include "ingest/SrtIngestEngine.hpp"
 #include "pipeline/VideoIngestPipeline.hpp"
+#include "output/OutputDevices.hpp"
 
 #include <chrono>
 #include <exception>
@@ -17,6 +18,7 @@ ReceiverWorker::~ReceiverWorker() {
 }
 
 bool ReceiverWorker::Start(ingest::SrtIngestConfig config,
+                           ReceiverOutputConfig outputConfig,
                            StatusCallback statusCallback,
                            FrameCallback frameCallback,
                            std::string& outError) {
@@ -35,7 +37,7 @@ bool ReceiverWorker::Start(ingest::SrtIngestConfig config,
     stopRequested_.store(false);
     running_.store(true);
     try {
-        thread_ = std::thread(&ReceiverWorker::Run, this, std::move(config));
+        thread_ = std::thread(&ReceiverWorker::Run, this, std::move(config), std::move(outputConfig));
     } catch (...) {
         running_.store(false);
         statusCallback_ = {};
@@ -56,7 +58,7 @@ void ReceiverWorker::Stop() {
     frameCallback_ = {};
 }
 
-void ReceiverWorker::Run(ingest::SrtIngestConfig config) {
+void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig outputConfig) {
     const auto report = [this](const std::string& message) {
         if (statusCallback_) statusCallback_(message);
     };
@@ -109,11 +111,32 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config) {
         }
 
         report("Video stream detected; decoding is active.");
+        output::NdiOutput ndiOutput;
+        bool ndiActive = false;
+        if (outputConfig.ndiEnabled) {
+            std::string ndiError;
+            if (ndiOutput.Open(outputConfig.ndiName, ndiError)) {
+                ndiActive = true;
+                report("NDI output active: " + outputConfig.ndiName);
+            } else {
+                report("NDI output unavailable: " + ndiError);
+            }
+        }
         while (!stopRequested_.load()) {
             decode::DecodedFrame frame;
             error.clear();
             if (pipeline.ReadFrame(frame, error)) {
-                if (frameCallback_ && !frame.pixels.empty()) frameCallback_(frame);
+                if (!frame.pixels.empty()) {
+                    if (frameCallback_) frameCallback_(frame);
+                    if (ndiActive) {
+                        std::string ndiError;
+                        if (!ndiOutput.SendFrame(frame.AsView(), ndiError)) {
+                            report("NDI output stopped: " + ndiError);
+                            ndiOutput.Close();
+                            ndiActive = false;
+                        }
+                    }
+                }
                 continue;
             }
             if (stopRequested_.load()) break;
@@ -125,6 +148,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config) {
             break;
         }
 
+        ndiOutput.Close();
         pipeline.Close();
         std::string stopError;
         ingestEngine.StopStream(config.channelId, stopError);
