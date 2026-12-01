@@ -1,9 +1,12 @@
 #include "output/OutputDevices.hpp"
 
 #include <cstring>
+#include <vector>
+#include <string>
 
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
-#include <comdef.h>
+#include <objbase.h>
+#include <oleauto.h>
 #endif
 
 namespace playlink::output {
@@ -148,6 +151,58 @@ void NdiOutput::Close() {
     }
 #else
     senderInstance_ = nullptr;
+#endif
+}
+
+bool DeckLinkOutput::EnumerateDevices(std::vector<std::string>& devices, std::string& outError) {
+    devices.clear();
+    outError.clear();
+#if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
+    const HRESULT initResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool shouldUninitialize = initResult == S_OK || initResult == S_FALSE;
+    if (FAILED(initResult) && initResult != RPC_E_CHANGED_MODE) {
+        outError = "Could not initialize COM for DeckLink discovery.";
+        return false;
+    }
+
+    IDeckLinkIterator* iterator = nullptr;
+    const HRESULT createResult = CoCreateInstance(
+        CLSID_CDeckLinkIterator, nullptr, CLSCTX_ALL, IID_IDeckLinkIterator,
+        reinterpret_cast<void**>(&iterator));
+    if (FAILED(createResult) || iterator == nullptr) {
+        if (shouldUninitialize) CoUninitialize();
+        outError = "DeckLink iterator is unavailable. Install the Blackmagic Desktop Video driver.";
+        return false;
+    }
+
+    IDeckLink* device = nullptr;
+    while (iterator->Next(&device) == S_OK) {
+        BSTR displayName = nullptr;
+        if (device->GetDisplayName(&displayName) == S_OK && displayName != nullptr) {
+            const int chars = SysStringLen(displayName);
+            const int bytes = WideCharToMultiByte(CP_UTF8, 0, displayName, chars,
+                                                   nullptr, 0, nullptr, nullptr);
+            if (bytes > 0) {
+                std::string name(static_cast<std::size_t>(bytes), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, displayName, chars, name.data(),
+                                    bytes, nullptr, nullptr);
+                devices.push_back(std::move(name));
+            }
+            SysFreeString(displayName);
+        }
+        device->Release();
+        device = nullptr;
+    }
+    iterator->Release();
+    if (shouldUninitialize) CoUninitialize();
+    if (devices.empty()) {
+        outError = "No DeckLink devices were detected by the installed driver.";
+        return false;
+    }
+    return true;
+#else
+    outError = "DeckLink SDK support is not included in this build.";
+    return false;
 #endif
 }
 
