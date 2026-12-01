@@ -61,7 +61,9 @@ bool FrameDecoder::Initialize(const DecoderConfig& config, std::string& outError
     }
     codecContext_->width = config.width;
     codecContext_->height = config.height;
-    codecContext_->pkt_timebase = AVRational{config.fpsDen, config.fpsNum};
+    const int timeBaseNum = config.timeBaseNum > 0 ? config.timeBaseNum : config.fpsDen;
+    const int timeBaseDen = config.timeBaseDen > 0 ? config.timeBaseDen : config.fpsNum;
+    codecContext_->pkt_timebase = AVRational{timeBaseNum, timeBaseDen};
     if (avcodec_open2(codecContext_, codec, nullptr) < 0) {
         outError = "Could not open FFmpeg decoder.";
         Shutdown();
