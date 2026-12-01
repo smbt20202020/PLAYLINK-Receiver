@@ -1,7 +1,7 @@
 #define MyAppName "PLAYLINK Receiver"
 #define MyAppVersion "0.5.0"
 #define MyAppPublisher "PLAYLINK"
-#define StageDir "..\\stage"
+#define StageDir "stage"
 
 [Setup]
 AppId={{7A1C7C91-7A1E-4C43-9E91-5F1A2B3C4D5E}
@@ -10,7 +10,7 @@ AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\\PLAYLINK Receiver
 DefaultGroupName=PLAYLINK Receiver
-OutputDir=..\\output
+OutputDir=output
 OutputBaseFilename=PLAYLINK-Receiver-Setup-{#MyAppVersion}-x64
 ArchitecturesInstallIn64BitMode=x64
 ArchitecturesAllowed=x64
