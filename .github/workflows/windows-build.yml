@@ -15,6 +15,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache vcpkg binary packages
+        uses: actions/cache@v4
+        with:
+          path: vcpkg_cache
+          key: vcpkg-windows-x64-${{ hashFiles('vcpkg.json') }}-${{ hashFiles('.github/workflows/windows-build.yml') }}
+          restore-keys: |
+            vcpkg-windows-x64-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-windows-x64-
+
       - name: Configure vcpkg environment
         shell: pwsh
         run: |
@@ -22,7 +31,10 @@ jobs:
           if (-not $env:VCPKG_ROOT) {
             throw "VCPKG_INSTALLATION_ROOT is not available on this runner."
           }
+          $binaryCache = Join-Path $env:GITHUB_WORKSPACE "vcpkg_cache"
+          New-Item -ItemType Directory -Force -Path $binaryCache | Out-Null
           "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VCPKG_DEFAULT_BINARY_CACHE=$binaryCache" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Update vcpkg registry and tool
         shell: pwsh
@@ -40,7 +52,7 @@ jobs:
           -DENABLE_FFMPEG=ON
 
       - name: Build native transport and decoder modules
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel
 
       - name: Run Development Diagnostics
         run: .\build\Release\PlaylinkReceiver.exe
