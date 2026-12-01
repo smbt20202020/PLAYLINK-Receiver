@@ -64,6 +64,48 @@ jobs:
           if (-not (Test-Path $gui)) { throw "Windows GUI executable was not produced." }
           Write-Host "Windows GUI executable found: $gui"
 
+      - name: Stage Windows application and runtime dependencies
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:GITHUB_WORKSPACE "installer/stage"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build/Release/PlaylinkReceiver.exe" $stage
+          $runtimeBin = Join-Path $env:VCPKG_ROOT "installed/x64-windows/bin"
+          if (-not (Test-Path $runtimeBin)) { throw "vcpkg runtime directory not found: $runtimeBin" }
+          Get-ChildItem $runtimeBin -Filter "*.dll" | Copy-Item -Destination $stage
+          $licenseRoot = Join-Path $env:VCPKG_ROOT "installed/x64-windows/share"
+          $licenseDir = Join-Path $stage "licenses"
+          New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+          if (Test-Path $licenseRoot) {
+            Get-ChildItem $licenseRoot -Directory | ForEach-Object {
+              $copyright = Join-Path $_.FullName "copyright"
+              if (Test-Path $copyright) {
+                $safeName = $_.Name -replace '[^A-Za-z0-9._-]', '_'
+                Copy-Item $copyright (Join-Path $licenseDir "$safeName-copyright.txt")
+              }
+            }
+          }
+          Copy-Item "README.md" $stage
+          if (-not (Get-ChildItem $stage -Filter "avcodec*.dll")) {
+            Write-Warning "FFmpeg avcodec DLL not found in the vcpkg runtime directory; inspect linkage before distributing this installer."
+          }
+          if (-not (Get-ChildItem $stage -Filter "avformat*.dll")) {
+            Write-Warning "FFmpeg avformat DLL not found in the vcpkg runtime directory; inspect linkage before distributing this installer."
+          }
+
+      - name: Build PLAYLINK Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler was not found." }
+          & $iscc "installer/PLAYLINK-Receiver.iss"
+          if ($LASTEXITCODE -ne 0) { throw "PLAYLINK installer compilation failed." }
+          $setup = Get-ChildItem "installer/output" -Filter "PLAYLINK-Receiver-Setup-*-x64.exe"
+          if (-not $setup) { throw "Installer EXE was not produced." }
+
       - name: Upload Development Harness Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -71,4 +113,5 @@ jobs:
           path: |
             build/Release/PlaylinkReceiver.exe
             build/Release/PlaylinkReceiverDiagnostics.exe
+            installer/output/PLAYLINK-Receiver-Setup-*-x64.exe
           if-no-files-found: error
