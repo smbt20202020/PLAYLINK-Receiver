@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -28,17 +29,19 @@ constexpr int ID_START = 1101;
 constexpr int ID_STOP = 1102;
 constexpr UINT WM_APP_STATUS = WM_APP + 1;
 constexpr UINT WM_APP_FRAME = WM_APP + 2;
+constexpr UINT WM_APP_STOPPED = WM_APP + 3;
 
 HWND g_status = nullptr;
 HWND g_startButton = nullptr;
 HWND g_stopButton = nullptr;
 HFONT g_font = nullptr;
-std::unique_ptr<playlink::app::ReceiverWorker> g_worker;
+std::shared_ptr<playlink::app::ReceiverWorker> g_worker;
 std::mutex g_frameMutex;
 playlink::decode::DecodedFrame g_pendingFrame;
 playlink::decode::DecodedFrame g_displayFrame;
 std::atomic<bool> g_frameMessagePending{false};
 bool g_closing = false;
+bool g_stopPending = false;
 
 std::wstring Utf8ToWide(const std::string& value) {
     if (value.empty()) return {};
@@ -87,13 +90,16 @@ void SetStatus(const wchar_t* text) {
     if (g_status) SetWindowTextW(g_status, text);
 }
 
-void StopWorker() {
-    if (g_worker) {
-        g_worker->Stop();
-        g_worker.reset();
-    }
-    if (g_startButton) EnableWindow(g_startButton, TRUE);
-    if (g_stopButton) EnableWindow(g_stopButton, FALSE);
+void StopWorkerAsync(HWND hwnd) {
+    if (!g_worker || g_stopPending) return;
+    g_stopPending = true;
+    EnableWindow(g_startButton, FALSE);
+    EnableWindow(g_stopButton, FALSE);
+    const auto worker = g_worker;
+    std::thread([worker, hwnd]() {
+        worker->Stop();
+        PostMessageW(hwnd, WM_APP_STOPPED, 0, 0);
+    }).detach();
 }
 
 void StartWorker(HWND hwnd) {
@@ -135,7 +141,7 @@ void StartWorker(HWND hwnd) {
         return;
     }
 
-    g_worker = std::make_unique<playlink::app::ReceiverWorker>();
+    g_worker = std::make_shared<playlink::app::ReceiverWorker>();
     std::string error;
     playlink::app::ReceiverOutputConfig outputConfig;
     outputConfig.ndiEnabled = IsDlgButtonChecked(hwnd, ID_NDI) == BST_CHECKED;
@@ -262,8 +268,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             return 0;
         case ID_STOP:
             SetStatus(L"Stopping receiver...");
-            StopWorker();
-            SetStatus(L"Reception stopped.");
+            StopWorkerAsync(hwnd);
+            SetStatus(L"Stopping receiver; the window will remain responsive.");
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case ID_NDI:
@@ -278,6 +284,16 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         if (status && !g_closing) SetStatus(status->c_str());
         return 0;
     }
+    case WM_APP_STOPPED:
+        g_stopPending = false;
+        g_worker.reset();
+        if (g_closing) {
+            DestroyWindow(hwnd);
+        } else {
+            EnableWindow(g_startButton, TRUE);
+            SetStatus(L"Reception stopped.");
+        }
+        return 0;
     case WM_APP_FRAME: {
         {
             std::lock_guard<std::mutex> lock(g_frameMutex);
@@ -296,8 +312,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     }
     case WM_CLOSE:
         g_closing = true;
-        StopWorker();
-        DestroyWindow(hwnd);
+        if (g_worker) {
+            StopWorkerAsync(hwnd);
+        } else {
+            DestroyWindow(hwnd);
+        }
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
