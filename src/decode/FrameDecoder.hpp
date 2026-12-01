@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,7 @@ public:
 private:
     DecoderConfig config_;
     DecoderStats stats_;
+    std::deque<DecodedFrame> decodedFrames_;
 #if defined(PLAYLINK_HAS_FFMPEG)
     AVCodecContext* codecContext_ = nullptr;
     AVFrame* frame_ = nullptr;
