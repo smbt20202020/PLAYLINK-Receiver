@@ -71,10 +71,10 @@ jobs:
           if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/Release/PlaylinkReceiver.exe" $stage
-          $runtimeBin = Join-Path $env:VCPKG_ROOT "installed/x64-windows/bin"
-          if (-not (Test-Path $runtimeBin)) { throw "vcpkg runtime directory not found: $runtimeBin" }
+          $runtimeBin = Join-Path $env:GITHUB_WORKSPACE "build/Release"
+          if (-not (Test-Path $runtimeBin)) { throw "CMake runtime output directory not found: $runtimeBin" }
           Get-ChildItem $runtimeBin -Filter "*.dll" | Copy-Item -Destination $stage
-          $licenseRoot = Join-Path $env:VCPKG_ROOT "installed/x64-windows/share"
+          $licenseRoot = Join-Path $env:GITHUB_WORKSPACE "build/vcpkg_installed/x64-windows/share"
           $licenseDir = Join-Path $stage "licenses"
           New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
           if (Test-Path $licenseRoot) {
@@ -87,11 +87,10 @@ jobs:
             }
           }
           Copy-Item "README.md" $stage
-          if (-not (Get-ChildItem $stage -Filter "avcodec*.dll")) {
-            Write-Warning "FFmpeg avcodec DLL not found in the vcpkg runtime directory; inspect linkage before distributing this installer."
-          }
-          if (-not (Get-ChildItem $stage -Filter "avformat*.dll")) {
-            Write-Warning "FFmpeg avformat DLL not found in the vcpkg runtime directory; inspect linkage before distributing this installer."
+          foreach ($requiredDll in @("avcodec*.dll", "avformat*.dll", "avutil*.dll", "swscale*.dll")) {
+            if (-not (Get-ChildItem $stage -Filter $requiredDll)) {
+              throw "Required FFmpeg runtime library is missing from installer staging: $requiredDll"
+            }
           }
 
       - name: Build PLAYLINK Windows installer
