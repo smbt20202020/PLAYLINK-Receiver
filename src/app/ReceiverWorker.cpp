@@ -102,7 +102,8 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             ? "SRT listener ready; waiting for a caller."
             : "SRT connection established; probing MPEG-TS video.");
 
-        if (!pipeline.Open(config.channelId, error)) {
+        if (!pipeline.Open(config.channelId, error,
+                           [this]() { return stopRequested_.load(); })) {
             report(error);
             std::string stopError;
             ingestEngine.StopStream(config.channelId, stopError);
