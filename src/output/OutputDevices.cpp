@@ -5,6 +5,7 @@
 #include <string>
 
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
+#include <windows.h>
 #include <objbase.h>
 #include <oleauto.h>
 #endif
