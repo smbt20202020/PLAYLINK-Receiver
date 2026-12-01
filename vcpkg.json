@@ -4,7 +4,7 @@
   "description": "PLAYLINK professional video receiver",
   "dependencies": [
     {
-      "name": "libsrt",
+      "name": "srt",
       "default-features": false
     },
     {
