@@ -14,7 +14,12 @@
 - Hardware decoding is not implemented yet; the decoder explicitly reports hardware acceleration as inactive.
 - Unavailable output paths now fail closed instead of claiming successful sends. NDI has a real video-send call when the SDK is compiled; GPU display output and DeckLink frame scheduling are not complete yet.
 - The current src/main.cpp is a console diagnostics harness only. It does not start live ingest, decode, or output. Embedded administrator and stream secrets were removed from this entry point.
-- The previous GUI implementation exists in Git history, but depends on ImGui and FFmpeg integration that are not currently configured by the present CMake build.
+- No complete Windows GUI source files are present in the current tree or in the recent GUI-related commits inspected. An older CMake revision referenced Dear ImGui, but the repository tree at that revision did not contain the ImGui sources or a window implementation. Therefore, the GUI must be implemented; it cannot honestly be described as restored.
+
+## Build pipeline audit
+- The Windows workflow currently builds a console diagnostics harness and uploads that executable; the artifact is not a GUI receiver.
+- vcpkg binary-package caching has been added to the development workflow. Its effectiveness must be confirmed from a later run showing cache hits; the first run after this change may still build dependencies.
+- A successful compile is not acceptance evidence for live video. The acceptance gates below require real transport, demux, decode, output, and hardware tests.
 
 ## Acceptance gates before production
 1. Native SRT build and real Caller/Listener connection tests, including listener state changing to connected only after a caller is accepted.
