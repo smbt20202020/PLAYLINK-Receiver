@@ -148,15 +148,15 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
     }
 
 #if defined(PLAYLINK_HAS_SRT)
-    if (socketHandle_ < 0 || static_cast<SRTSOCKET>(socketHandle_) == SRT_INVALID_SOCK) {
-        if (activeConfig_.role == playlink::core::TransportRole::Listener && listenerSocketHandle_ >= 0 && static_cast<SRTSOCKET>(listenerSocketHandle_) != SRT_INVALID_SOCK) {
+    if (socketHandle_ == SRT_INVALID_SOCK) {
+        if (activeConfig_.role == playlink::core::TransportRole::Listener && listenerSocketHandle_ != SRT_INVALID_SOCK) {
             sockaddr clientAddr{};
             int addrLen = sizeof(clientAddr);
-            const SRTSOCKET accepted = srt_accept(static_cast<SRTSOCKET>(listenerSocketHandle_), &clientAddr, &addrLen);
+            const SRTSOCKET accepted = srt_accept(listenerSocketHandle_, &clientAddr, &addrLen);
             if (accepted == SRT_INVALID_SOCK) {
                 return 0;
             }
-            socketHandle_ = static_cast<int>(accepted);
+            socketHandle_ = accepted;
             status_.connected = true;
             status_.lastMessage = "SRT client accepted";
             channelManager_.SetChannelConnected(channelId, true);
@@ -168,7 +168,7 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
         }
     }
 
-    const int received = srt_recvmsg(static_cast<SRTSOCKET>(socketHandle_),
+    const int received = srt_recvmsg(socketHandle_,
                                      reinterpret_cast<char*>(buffer),
                                      static_cast<int>(capacity));
     if (received == SRT_ERROR) {
@@ -251,7 +251,7 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
             srt_close(sock);
             return false;
         }
-        listenerSocketHandle_ = static_cast<int>(sock);
+        listenerSocketHandle_ = sock;
         socketHandle_ = -1;
         return true;
     }
@@ -265,7 +265,7 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
         return false;
     }
 
-    socketHandle_ = static_cast<int>(sock);
+    socketHandle_ = sock;
     return true;
 #else
     outError = "Native libsrt support is unavailable in this build.";
@@ -275,13 +275,13 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
 
 void SrtIngestEngine::CloseNativeSocket() {
 #if defined(PLAYLINK_HAS_SRT)
-    if (socketHandle_ >= 0 && static_cast<SRTSOCKET>(socketHandle_) != SRT_INVALID_SOCK) {
-        srt_close(static_cast<SRTSOCKET>(socketHandle_));
-        socketHandle_ = -1;
+    if (socketHandle_ != SRT_INVALID_SOCK) {
+        srt_close(socketHandle_);
+        socketHandle_ = SRT_INVALID_SOCK;
     }
-    if (listenerSocketHandle_ >= 0 && static_cast<SRTSOCKET>(listenerSocketHandle_) != SRT_INVALID_SOCK) {
-        srt_close(static_cast<SRTSOCKET>(listenerSocketHandle_));
-        listenerSocketHandle_ = -1;
+    if (listenerSocketHandle_ != SRT_INVALID_SOCK) {
+        srt_close(listenerSocketHandle_);
+        listenerSocketHandle_ = SRT_INVALID_SOCK;
     }
 #else
     socketHandle_ = -1;
