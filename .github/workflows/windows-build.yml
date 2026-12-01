@@ -24,6 +24,14 @@ jobs:
           }
           "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Update vcpkg registry and tool
+        shell: pwsh
+        run: |
+          git -C "$env:VCPKG_ROOT" fetch origin master --depth=1
+          git -C "$env:VCPKG_ROOT" checkout --force FETCH_HEAD
+          & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed." }
+
       - name: Configure CMake with native media dependencies
         run: >
           cmake -B build -A x64
