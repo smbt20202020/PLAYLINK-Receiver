@@ -206,8 +206,11 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
     }
 
     if (decodedFrames_.empty()) {
-        outError = "FFmpeg needs more compressed data before a frame is available.";
-        return false;
+        // The packet was accepted, but codecs may need additional packets
+        // (for example, to complete a reference frame) before output exists.
+        // Treat this as a successful decode step with no frame yet.
+        outFrame = {};
+        return true;
     }
 
     outFrame = std::move(decodedFrames_.front());
