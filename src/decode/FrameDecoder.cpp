@@ -1,11 +1,15 @@
 #include "decode/FrameDecoder.hpp"
 
+#include <cerrno>
 #include <cstring>
+#include <limits>
 
 #if defined(PLAYLINK_HAS_FFMPEG)
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/avutil.h>
+#include <libavutil/imgutils.h>
+#include <libswscale/swscale.h>
 }
 #endif
 
@@ -15,103 +19,178 @@ namespace playlink::decode {
 namespace {
 AVCodecID MapCodecId(CodecKind codec) {
     switch (codec) {
-        case CodecKind::H264:
-            return AV_CODEC_ID_H264;
-        case CodecKind::HEVC:
-            return AV_CODEC_ID_HEVC;
-        default:
-            return AV_CODEC_ID_H264;
+        case CodecKind::H264: return AV_CODEC_ID_H264;
+        case CodecKind::HEVC: return AV_CODEC_ID_HEVC;
+        default: return AV_CODEC_ID_NONE;
     }
 }
-} // namespace
+}
 #endif
+
+FrameDecoder::~FrameDecoder() {
+    Shutdown();
+}
 
 bool FrameDecoder::Initialize(const DecoderConfig& config, std::string& outError) {
     outError.clear();
-    if (config.width <= 0 || config.height <= 0) {
-        outError = "Invalid frame dimensions for decoder.";
+    Shutdown();
+    if (config.width <= 0 || config.height <= 0 || config.fpsNum <= 0 || config.fpsDen <= 0) {
+        outError = "Invalid decoder dimensions or frame rate.";
         stats_.lastError = outError;
         return false;
     }
-    if (config.fpsNum <= 0 || config.fpsDen <= 0) {
-        outError = "Invalid frame rate for decoder.";
-        stats_.lastError = outError;
-        return false;
-    }
-
 #if defined(PLAYLINK_HAS_FFMPEG)
-    const AVCodec* codec = avcodec_find_decoder(MapCodecId(config.codec));
-    if (codec == nullptr) {
-        outError = "FFmpeg decoder codec not found.";
+    const AVCodecID codecId = MapCodecId(config.codec);
+    if (codecId == AV_CODEC_ID_NONE) {
+        outError = "Unsupported compressed video codec.";
         stats_.lastError = outError;
         return false;
     }
-
-    AVCodecContext* ctx = avcodec_alloc_context3(codec);
-    if (ctx == nullptr) {
-        outError = "Failed to allocate FFmpeg AVCodecContext.";
+    const AVCodec* codec = avcodec_find_decoder(codecId);
+    if (!codec) {
+        outError = "FFmpeg decoder was not found.";
         stats_.lastError = outError;
         return false;
     }
-
-    ctx->width = config.width;
-    ctx->height = config.height;
-    ctx->framerate = AVRational{config.fpsNum, config.fpsDen};
-
-    if (avcodec_open2(ctx, codec, nullptr) < 0) {
-        avcodec_free_context(&ctx);
-        outError = "Failed to open FFmpeg codec context.";
+    codecContext_ = avcodec_alloc_context3(codec);
+    if (!codecContext_) {
+        outError = "Could not allocate FFmpeg decoder context.";
         stats_.lastError = outError;
         return false;
     }
-
-    // تحرير السياق الفحصي مؤقتاً حتى يُدار عمر الكائن داخل FrameDecoder في خطوة لاحقة
-    avcodec_free_context(&ctx);
+    codecContext_->width = config.width;
+    codecContext_->height = config.height;
+    codecContext_->pkt_timebase = AVRational{config.fpsDen, config.fpsNum};
+    if (avcodec_open2(codecContext_, codec, nullptr) < 0) {
+        outError = "Could not open FFmpeg decoder.";
+        Shutdown();
+        stats_.lastError = outError;
+        return false;
+    }
+    frame_ = av_frame_alloc();
+    if (!frame_) {
+        outError = "Could not allocate FFmpeg frame.";
+        Shutdown();
+        stats_.lastError = outError;
+        return false;
+    }
+#else
+    (void)config;
+    outError = "FFmpeg support is not enabled in this build.";
+    stats_.lastError = outError;
+    return false;
 #endif
-
     config_ = config;
     stats_.initialized = true;
-    stats_.hardwareAccelActive = config.preferHardwareAccel;
+    stats_.hardwareAccelActive = false;
     stats_.packetsConsumed = 0;
     stats_.framesDecoded = 0;
     stats_.lastError.clear();
     return true;
 }
 
-bool FrameDecoder::DecodePacket(const uint8_t* packetData,
-                                std::size_t packetSize,
-                                uint64_t pts,
-                                DecodedFrame& outFrame,
-                                std::string& outError) {
+bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSize,
+                                uint64_t pts, DecodedFrame& outFrame, std::string& outError) {
     outError.clear();
     if (!stats_.initialized) {
         outError = "Decoder is not initialized.";
         stats_.lastError = outError;
         return false;
     }
-    if (packetData == nullptr || packetSize == 0) {
-        outError = "Cannot decode empty packet.";
+    if (!packetData || packetSize == 0 ||
+        packetSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        outError = "Invalid compressed packet size.";
         stats_.lastError = outError;
         return false;
     }
-
+#if defined(PLAYLINK_HAS_FFMPEG)
+    AVPacket* packet = av_packet_alloc();
+    if (!packet) {
+        outError = "Could not allocate FFmpeg packet.";
+        stats_.lastError = outError;
+        return false;
+    }
+    if (av_new_packet(packet, static_cast<int>(packetSize)) < 0) {
+        av_packet_free(&packet);
+        outError = "Could not allocate FFmpeg packet payload.";
+        stats_.lastError = outError;
+        return false;
+    }
+    std::memcpy(packet->data, packetData, packetSize);
+    packet->pts = static_cast<int64_t>(pts);
+    const int sendResult = avcodec_send_packet(codecContext_, packet);
+    av_packet_free(&packet);
+    if (sendResult < 0) {
+        outError = "FFmpeg rejected the compressed packet. SRT MPEG-TS input must be demuxed before decoding.";
+        stats_.lastError = outError;
+        return false;
+    }
     ++stats_.packetsConsumed;
-
-    // إطار تشغيلي مبدئي مضمون مع إمكانية تفعيل مسار FFmpeg الكامل بعد ربط السياق
-    const std::size_t payloadSize = packetSize < 256 ? packetSize : 256;
-    outFrame.pixels.resize(payloadSize);
-    std::memcpy(outFrame.pixels.data(), packetData, payloadSize);
-    outFrame.width = config_.width;
-    outFrame.height = config_.height;
+    const int receiveResult = avcodec_receive_frame(codecContext_, frame_);
+    if (receiveResult < 0) {
+        if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
+            outError = "FFmpeg needs more compressed data before a frame is available.";
+            return false;
+        }
+        outError = "FFmpeg failed while decoding a frame.";
+        stats_.lastError = outError;
+        return false;
+    }
+    const int width = frame_->width;
+    const int height = frame_->height;
+    const int required = av_image_get_buffer_size(AV_PIX_FMT_BGRA, width, height, 1);
+    if (required <= 0) {
+        outError = "FFmpeg returned invalid decoded frame dimensions.";
+        stats_.lastError = outError;
+        av_frame_unref(frame_);
+        return false;
+    }
+    swsContext_ = sws_getCachedContext(swsContext_, width, height,
+        static_cast<AVPixelFormat>(frame_->format), width, height, AV_PIX_FMT_BGRA,
+        SWS_BILINEAR, nullptr, nullptr, nullptr);
+    if (!swsContext_) {
+        outError = "Could not create FFmpeg BGRA conversion context.";
+        stats_.lastError = outError;
+        av_frame_unref(frame_);
+        return false;
+    }
+    outFrame.pixels.resize(static_cast<std::size_t>(required));
+    uint8_t* dstData[4] = {outFrame.pixels.data(), nullptr, nullptr, nullptr};
+    int dstLinesize[4] = {width * 4, 0, 0, 0};
+    const int rows = sws_scale(swsContext_, frame_->data, frame_->linesize,
+                               0, height, dstData, dstLinesize);
+    if (rows != height) {
+        outError = "FFmpeg BGRA conversion returned an incomplete frame.";
+        stats_.lastError = outError;
+        av_frame_unref(frame_);
+        return false;
+    }
+    outFrame.width = width;
+    outFrame.height = height;
     outFrame.fpsNum = config_.fpsNum;
     outFrame.fpsDen = config_.fpsDen;
-    outFrame.pts = pts;
-
+    outFrame.pts = frame_->pts == AV_NOPTS_VALUE ? pts : static_cast<uint64_t>(frame_->pts);
     ++stats_.framesDecoded;
+    av_frame_unref(frame_);
     return true;
+#else
+    (void)packetData;
+    (void)packetSize;
+    (void)pts;
+    (void)outFrame;
+    outError = "FFmpeg support is not enabled in this build.";
+    stats_.lastError = outError;
+    return false;
+#endif
 }
 
 void FrameDecoder::Shutdown() {
+#if defined(PLAYLINK_HAS_FFMPEG)
+    if (swsContext_) sws_freeContext(swsContext_);
+    swsContext_ = nullptr;
+    if (frame_) av_frame_free(&frame_);
+    if (codecContext_) avcodec_free_context(&codecContext_);
+#endif
     stats_.initialized = false;
     stats_.hardwareAccelActive = false;
 }
