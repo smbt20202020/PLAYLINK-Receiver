@@ -30,6 +30,8 @@ set(INGEST_SOURCES
     src/ingest/SrtIngestTypes.hpp
     src/ingest/SrtIngestEngine.hpp
     src/ingest/SrtIngestEngine.cpp
+    src/ingest/MpegTsDemuxer.hpp
+    src/ingest/MpegTsDemuxer.cpp
 )
 
 set(DECODE_SOURCES
