@@ -55,7 +55,7 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Run Development Diagnostics
-        run: .\\build\\Release\\PlaylinkReceiverDiagnostics.exe
+        run: .\build\Release\PlaylinkReceiverDiagnostics.exe
 
       - name: Verify Windows GUI executable
         shell: pwsh
