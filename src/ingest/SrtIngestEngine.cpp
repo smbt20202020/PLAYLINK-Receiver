@@ -1,3 +1,7 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #include "ingest/SrtIngestEngine.hpp"
 
 #include <algorithm>
@@ -346,7 +350,7 @@ bool SrtIngestEngine::AdvanceReconnect(const std::string& channelId, bool simula
         status_.nextRetryDelayMs = 0;
         status_.lastMessage = "SRT reconnected";
         channelManager_.SetChannelConnected(channelId, status_.connected);
-        channelManager_.SetChannelState(channelId, status_.connected ? playlink::core::ChannelRunState::Running : playlink::core::ChannelRunState::Connecting);
+        channelManager_.SetChannelState(channelId, status_.connected ? playlink::core::ChannelRunState::Running : playlink::core::ChannelRunState::Starting);
         EmitEvent(status_.connected ? IngestEventType::Connected : IngestEventType::Starting, status_);
         return true;
     }
