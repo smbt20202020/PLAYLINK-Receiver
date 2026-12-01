@@ -8,6 +8,7 @@
 #include "app/ReceiverWorker.hpp"
 #include "core/ChannelProfile.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <mutex>
