@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,7 @@ struct AVPacket;
 namespace playlink::ingest {
 
 using TransportReadCallback = std::function<int(uint8_t*, int, std::string&)>;
+    using CancelCallback = std::function<bool()>;
 
 struct DemuxedVideoPacket {
     std::vector<uint8_t> data;
@@ -38,7 +40,8 @@ public:
     MpegTsDemuxer(const MpegTsDemuxer&) = delete;
     MpegTsDemuxer& operator=(const MpegTsDemuxer&) = delete;
 
-    bool Open(TransportReadCallback reader, std::string& outError);
+    bool Open(TransportReadCallback reader, std::string& outError,
+              CancelCallback cancelCallback = {});
     bool ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::string& outError);
     void Close();
     bool IsOpen() const { return opened_; }
@@ -52,6 +55,7 @@ private:
     AVPacket* packet_ = nullptr;
 #endif
     TransportReadCallback reader_;
+    CancelCallback cancelCallback_;
     std::string callbackError_;
     int videoStreamIndex_ = -1;
     bool opened_ = false;
