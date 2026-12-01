@@ -4,6 +4,7 @@
 #include "ingest/MpegTsDemuxer.hpp"
 #include "ingest/SrtIngestEngine.hpp"
 
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -19,7 +20,8 @@ public:
     VideoIngestPipeline(const VideoIngestPipeline&) = delete;
     VideoIngestPipeline& operator=(const VideoIngestPipeline&) = delete;
 
-    bool Open(const std::string& channelId, std::string& outError);
+    bool Open(const std::string& channelId, std::string& outError,
+              std::function<bool()> cancelCallback = {});
     bool ReadFrame(decode::DecodedFrame& outFrame, std::string& outError);
     void Close();
     bool IsOpen() const { return opened_; }
