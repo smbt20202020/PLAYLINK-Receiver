@@ -17,6 +17,7 @@ namespace playlink::output {
 
 class GpuDisplayOutput final : public IOutputDevice {
 public:
+    OutputKind Kind() const override { return OutputKind::GpuDisplay; }
     bool Open(const std::string& targetId, std::string& outError) override;
     bool SendFrame(const VideoFrameView& frame, std::string& outError) override;
     void Close() override;
@@ -29,6 +30,7 @@ private:
 
 class NdiOutput final : public IOutputDevice {
 public:
+    OutputKind Kind() const override { return OutputKind::Ndi; }
     bool Open(const std::string& targetId, std::string& outError) override;
     bool SendFrame(const VideoFrameView& frame, std::string& outError) override;
     void Close() override;
@@ -47,6 +49,7 @@ private:
 
 class DeckLinkOutput final : public IOutputDevice {
 public:
+    OutputKind Kind() const override { return OutputKind::DeckLink; }
     bool Open(const std::string& targetId, std::string& outError) override;
     bool SendFrame(const VideoFrameView& frame, std::string& outError) override;
     void Close() override;
