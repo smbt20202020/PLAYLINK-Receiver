@@ -13,11 +13,11 @@
 - FrameDecoder owns a persistent FFmpeg decoder context, converts decoded frames to BGRA, and now drains/queues all frames emitted by the codec rather than silently dropping additional frames from a packet. Its input is still compressed elementary H.264/H.265 packets; the SRT MPEG-TS demuxing stage is not connected, so a normal SRT MPEG-TS stream cannot yet be passed directly into this decoder.
 - Hardware decoding is not implemented yet; the decoder explicitly reports hardware acceleration as inactive.
 - Unavailable output paths now fail closed instead of claiming successful sends. NDI has a real video-send call when the SDK is compiled; GPU display output and DeckLink frame scheduling are not complete yet.
-- The current src/main.cpp is a console diagnostics harness only. It does not start live ingest, decode, or output. Embedded administrator and stream secrets were removed from this entry point.
-- No complete Windows GUI source files are present in the current tree or in the recent GUI-related commits inspected. An older CMake revision referenced Dear ImGui, but the repository tree at that revision did not contain the ImGui sources or a window implementation. Therefore, the GUI must be implemented; it cannot honestly be described as restored.
+- A first native Win32 GUI shell now exists in src/app/WindowsMain.cpp, with connection fields, NDI/DeckLink selection controls and a status area. Start/Stop remain disabled until the controls are safely connected to a worker-owned ingest pipeline; preview and output routing are not yet wired. The separate src/main.cpp remains a console diagnostics harness and is used only by CI.
+- The GUI is an initial shell only, not a usable receiver yet. It must be extended with a worker-thread lifecycle, live preview, configuration persistence, and real output selection and status.
 
 ## Build pipeline audit
-- The Windows workflow currently builds a console diagnostics harness and uploads that executable; the artifact is not a GUI receiver.
+- The Windows workflow builds the native GUI executable and a separate console diagnostics executable. The diagnostics target is run in CI; both executables are uploaded as a development artifact. This artifact is not yet a production receiver.
 - vcpkg binary-package caching is verified: Windows workflow run 46755478351 restored the cache (78 MB; all 10 dependency packages restored) and configured/built the SRT + FFmpeg modules successfully.
 - A successful compile is not acceptance evidence for live video. The acceptance gates below require real transport, demux, decode, output, and hardware tests.
 
@@ -31,4 +31,4 @@
 7. Hardware validation on supported Windows systems.
 
 ## Current artifact classification
-Any executable produced by the existing smoke-test workflow is a **development harness only**. Run 46755478351 built and uploaded the harness successfully, but it only reports compiled module availability; it does not receive or output live video. It must not be represented as a production receiver or used for live broadcast.
+The current Windows GUI and diagnostics executables are **development builds only**. The GUI shell does not yet start live reception, decode preview frames, or route SDI/NDI output. Do not represent this artifact as a production receiver or use it for live broadcast.
