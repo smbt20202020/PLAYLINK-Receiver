@@ -28,6 +28,7 @@ struct DecoderConfig {
     // Zero values preserve the legacy reciprocal-frame-rate fallback.
     int timeBaseNum = 0;
     int timeBaseDen = 0;
+    std::vector<uint8_t> codecExtradata;
     bool preferHardwareAccel = false;
 };
 
