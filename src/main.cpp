@@ -123,6 +123,15 @@ int main() {
     feed1.connectionSecret = ReadEnvOrDefault("PLAYLINK_SRT_PASSPHRASE", "stream-passphrase-key");
     feed1.selectedOutputType = "NDI + GPU Display + DeckLink";
 
+    const bool runForever = ReadBoolOrDefault("PLAYLINK_RUN_FOREVER", false);
+    const int maxIterations = ReadMaxIterationsOrDefault("PLAYLINK_MAX_ITERATIONS", 3);
+
+    std::cout << "[INFO] Channel=" << feed1.id
+              << " (" << feed1.displayName << ")"
+              << " | SRT=" << feed1.endpointAddress << ":" << feed1.endpointPort
+              << " | RunForever=" << (runForever ? "true" : "false")
+              << " | MaxIterations=" << maxIterations << std::endl;
+
     std::string err;
     if (!manager.AddChannel(feed1, err)) {
         std::cerr << "[FAIL] AddChannel failed: " << err << std::endl;
@@ -179,8 +188,6 @@ int main() {
 
     uint64_t polledBytes = 0;
     int consecutiveErrors = 0;
-    const bool runForever = ReadBoolOrDefault("PLAYLINK_RUN_FOREVER", false);
-    const int maxIterations = ReadMaxIterationsOrDefault("PLAYLINK_MAX_ITERATIONS", 3);
     constexpr int kMaxConsecutiveErrors = 3;
     int exitCode = 0;
 
