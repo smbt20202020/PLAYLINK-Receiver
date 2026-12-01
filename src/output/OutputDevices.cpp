@@ -15,6 +15,9 @@ bool GpuDisplayOutput::Open(const std::string& targetId, std::string& outError) 
         stats_.lastError = outError;
         return false;
     }
+    outError = "GPU display output backend is not implemented yet.";
+    stats_.lastError = outError;
+    return false;
     stats_.targetId = targetId;
     stats_.kind = OutputKind::GpuDisplay;
     stats_.sdkCompiled = IsSdkCompiled();
@@ -85,6 +88,10 @@ bool NdiOutput::Open(const std::string& targetId, std::string& outError) {
         Close();
         return false;
     }
+#else
+    outError = "NDI SDK is not included in this build.";
+    stats_.lastError = outError;
+    return false;
 #endif
 
     stats_.active = true;
@@ -106,7 +113,17 @@ bool NdiOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
     }
 
 #if defined(PLAYLINK_HAS_NDI)
-    if (senderInstance_ != nullptr) {
+    if (senderInstance_ == nullptr) {
+        outError = "NDI sender instance is not available.";
+        stats_.lastError = outError;
+        return false;
+    }
+    if (frame.sizeBytes < static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height) * 4) {
+        outError = "NDI frame buffer is smaller than the declared BGRA dimensions.";
+        stats_.lastError = outError;
+        return false;
+    }
+    {
         NDIlib_video_frame_v2_t videoFrame{};
         videoFrame.xres = frame.width;
         videoFrame.yres = frame.height;
@@ -117,6 +134,10 @@ bool NdiOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
         videoFrame.p_data = const_cast<uint8_t*>(frame.data);
         NDIlib_send_send_video_v2(senderInstance_, &videoFrame);
     }
+#else
+    outError = "NDI SDK is not included in this build.";
+    stats_.lastError = outError;
+    return false;
 #endif
 
     ++stats_.framesSent;
@@ -207,9 +228,10 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
     }
 #endif
 
-    stats_.active = true;
-    stats_.lastError.clear();
-    return true;
+    outError = "DeckLink frame scheduling is not implemented; refusing to report an active output.";
+    stats_.lastError = outError;
+    Close();
+    return false;
 }
 
 bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
@@ -247,8 +269,9 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
     }
 #endif
 
-    ++stats_.framesSent;
-    return true;
+    outError = "DeckLink frame scheduling is not implemented.";
+    stats_.lastError = outError;
+    return false;
 }
 
 void DeckLinkOutput::Close() {
