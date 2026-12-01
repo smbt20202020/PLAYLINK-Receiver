@@ -52,8 +52,11 @@ bool VideoIngestPipeline::Open(const std::string& channelId, std::string& outErr
     decode::DecoderConfig decoderConfig;
     decoderConfig.width = firstPacket.width;
     decoderConfig.height = firstPacket.height;
+    decoderConfig.fpsNum = firstPacket.fpsNum;
+    decoderConfig.fpsDen = firstPacket.fpsDen;
     decoderConfig.timeBaseNum = firstPacket.timeBaseNum;
     decoderConfig.timeBaseDen = firstPacket.timeBaseDen;
+    decoderConfig.codecExtradata = firstPacket.codecExtradata;
 
     switch (static_cast<AVCodecID>(firstPacket.codecId)) {
         case AV_CODEC_ID_H264:
