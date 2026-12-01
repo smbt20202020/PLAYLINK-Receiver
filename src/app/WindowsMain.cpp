@@ -7,6 +7,7 @@
 
 #include "app/ReceiverWorker.hpp"
 #include "core/ChannelProfile.hpp"
+#include "output/OutputDevices.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -24,6 +25,7 @@ constexpr int ID_SECRET = 1004;
 constexpr int ID_ROLE = 1005;
 constexpr int ID_NDI = 1006;
 constexpr int ID_SDI = 1007;
+constexpr int ID_SDI_DEVICE = 1009;
 constexpr int ID_STATUS = 1008;
 constexpr int ID_START = 1101;
 constexpr int ID_STOP = 1102;
@@ -244,9 +246,31 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
 #if !defined(PLAYLINK_HAS_NDI)
         EnableWindow(GetDlgItem(hwnd, ID_NDI), FALSE);
 #endif
-        AddControl(hwnd, L"BUTTON", L"DeckLink SDI output", BS_AUTOCHECKBOX | WS_DISABLED, 230, 350, 190, 26, ID_SDI);
-        AddLabel(hwnd, L"Install device drivers and NDI runtime separately; output controls are not active yet.",
-                 48, 382, 635, 22);
+        AddControl(hwnd, L"BUTTON", L"DeckLink SDI output (scheduling pending)", BS_AUTOCHECKBOX | WS_DISABLED, 230, 350, 280, 26, ID_SDI);
+        AddLabel(hwnd, L"Detected DeckLink device", 48, 382, 160, 24);
+        HWND deckLinkDevices = AddControl(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
+                                          215, 378, 400, 180, ID_SDI_DEVICE);
+#if defined(PLAYLINK_HAS_DECKLINK)
+        std::vector<std::string> detectedDevices;
+        std::string discoveryError;
+        if (playlink::output::DeckLinkOutput::EnumerateDevices(detectedDevices, discoveryError)) {
+            for (const auto& device : detectedDevices) {
+                const std::wstring label = Utf8ToWide(device);
+                SendMessageW(deckLinkDevices, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            }
+            SendMessageW(deckLinkDevices, CB_SETCURSEL, 0, 0);
+        } else {
+            const std::wstring label = Utf8ToWide(discoveryError);
+            SendMessageW(deckLinkDevices, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            SendMessageW(deckLinkDevices, CB_SETCURSEL, 0, 0);
+        }
+#else
+        SendMessageW(deckLinkDevices, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"DeckLink SDK not included in this build"));
+        SendMessageW(deckLinkDevices, CB_SETCURSEL, 0, 0);
+        EnableWindow(deckLinkDevices, FALSE);
+#endif
+        AddLabel(hwnd, L"Install hardware drivers separately. SDI frame scheduling is still under development.",
+                 48, 410, 635, 22);
 
         AddControl(hwnd, L"BUTTON", L"Receiver status", BS_GROUPBOX, 24, 430, 690, 105);
         g_status = AddControl(hwnd, L"STATIC",
