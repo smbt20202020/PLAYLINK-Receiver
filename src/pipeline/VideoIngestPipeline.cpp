@@ -1,0 +1,120 @@
+#include "pipeline/VideoIngestPipeline.hpp"
+
+#include <cstdint>
+#include <limits>
+
+#if defined(PLAYLINK_HAS_FFMPEG)
+extern "C" {
+#include <libavcodec/codec_id.h>
+}
+#endif
+
+namespace playlink::pipeline {
+
+VideoIngestPipeline::VideoIngestPipeline(ingest::SrtIngestEngine& ingestEngine)
+    : ingestEngine_(ingestEngine) {}
+
+VideoIngestPipeline::~VideoIngestPipeline() {
+    Close();
+}
+
+bool VideoIngestPipeline::Open(const std::string& channelId, std::string& outError) {
+    outError.clear();
+    Close();
+    if (channelId.empty()) {
+        outError = "A channel ID is required to open the video pipeline.";
+        return false;
+    }
+
+#if !defined(PLAYLINK_HAS_FFMPEG)
+    outError = "FFmpeg support is required for the SRT video pipeline.";
+    return false;
+#else
+    channelId_ = channelId;
+    if (!demuxer_.Open(
+            [this](uint8_t* buffer, int capacity, std::string& readError) {
+                return ingestEngine_.PollPacket(channelId_,
+                    reinterpret_cast<unsigned char*>(buffer),
+                    static_cast<std::size_t>(capacity), readError);
+            },
+            outError)) {
+        Close();
+        return false;
+    }
+
+    ingest::DemuxedVideoPacket firstPacket;
+    if (!demuxer_.ReadNextVideoPacket(firstPacket, outError)) {
+        Close();
+        return false;
+    }
+
+    decode::DecoderConfig decoderConfig;
+    decoderConfig.width = firstPacket.width;
+    decoderConfig.height = firstPacket.height;
+    decoderConfig.timeBaseNum = firstPacket.timeBaseNum;
+    decoderConfig.timeBaseDen = firstPacket.timeBaseDen;
+
+    switch (static_cast<AVCodecID>(firstPacket.codecId)) {
+        case AV_CODEC_ID_H264:
+            decoderConfig.codec = decode::CodecKind::H264;
+            break;
+        case AV_CODEC_ID_HEVC:
+            decoderConfig.codec = decode::CodecKind::HEVC;
+            break;
+        default:
+            outError = "The MPEG-TS video codec is not supported by the current decoder.";
+            Close();
+            return false;
+    }
+
+    if (!decoder_.Initialize(decoderConfig, outError)) {
+        Close();
+        return false;
+    }
+
+    // Keep the first packet for ReadFrame; Open only consumes it to discover
+    // the actual stream codec, dimensions and timestamp time base.
+    pendingPacket_ = std::move(firstPacket);
+    opened_ = true;
+    return true;
+#endif
+}
+
+bool VideoIngestPipeline::ReadFrame(decode::DecodedFrame& outFrame, std::string& outError) {
+    outError.clear();
+    outFrame = {};
+    if (!opened_) {
+        outError = "Video ingest pipeline is not open.";
+        return false;
+    }
+
+    for (;;) {
+        ingest::DemuxedVideoPacket packet;
+        if (pendingPacket_) {
+            packet = std::move(*pendingPacket_);
+            pendingPacket_.reset();
+        } else if (!demuxer_.ReadNextVideoPacket(packet, outError)) {
+            return false;
+        }
+
+        const uint64_t pts = packet.pts == std::numeric_limits<int64_t>::min() || packet.pts < 0
+            ? 0
+            : static_cast<uint64_t>(packet.pts);
+        if (!decoder_.DecodePacket(packet.data.data(), packet.data.size(), pts, outFrame, outError)) {
+            return false;
+        }
+        if (!outFrame.pixels.empty()) {
+            return true;
+        }
+    }
+}
+
+void VideoIngestPipeline::Close() {
+    decoder_.Shutdown();
+    demuxer_.Close();
+    pendingPacket_.reset();
+    channelId_.clear();
+    opened_ = false;
+}
+
+} // namespace playlink::pipeline
