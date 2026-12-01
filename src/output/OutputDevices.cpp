@@ -3,6 +3,7 @@
 #include <cstring>
 #include <vector>
 #include <string>
+#include <utility>
 
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
 #include <windows.h>
