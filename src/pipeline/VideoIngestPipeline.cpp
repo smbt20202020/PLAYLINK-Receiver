@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 #if defined(PLAYLINK_HAS_FFMPEG)
 extern "C" {
