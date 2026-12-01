@@ -50,16 +50,32 @@ set(OUTPUT_SOURCES
     src/output/OutputDevices.cpp
 )
 
-add_executable(PlaylinkReceiver
-    src/main.cpp
-    ${CORE_SOURCES}
-    ${INGEST_SOURCES}
-    ${DECODE_SOURCES}
-    ${PIPELINE_SOURCES}
-    ${OUTPUT_SOURCES}
-)
+if(WIN32)
+    # The user-facing Windows application uses the native Win32 shell.
+    add_executable(PlaylinkReceiver WIN32
+        src/app/WindowsMain.cpp
+        ${CORE_SOURCES}
+        ${INGEST_SOURCES}
+        ${DECODE_SOURCES}
+        ${PIPELINE_SOURCES}
+        ${OUTPUT_SOURCES}
+    )
+else()
+    # Keep a portable diagnostics entry point for non-Windows development.
+    add_executable(PlaylinkReceiver
+        src/main.cpp
+        ${CORE_SOURCES}
+        ${INGEST_SOURCES}
+        ${DECODE_SOURCES}
+        ${PIPELINE_SOURCES}
+        ${OUTPUT_SOURCES}
+    )
+endif()
 
+# CI runs this console target; it must not launch and wait for the GUI event loop.
+add_executable(PlaylinkReceiverDiagnostics src/main.cpp)
 target_include_directories(PlaylinkReceiver PRIVATE src)
+target_include_directories(PlaylinkReceiverDiagnostics PRIVATE src)
 
 set(PLAYLINK_ACTIVE_SRT OFF)
 set(PLAYLINK_ACTIVE_FFMPEG OFF)
@@ -138,6 +154,19 @@ if(WIN32)
     if(ENABLE_SRT AND PLAYLINK_ACTIVE_SRT)
         target_link_libraries(PlaylinkReceiver PRIVATE ws2_32)
     endif()
+endif()
+
+if(PLAYLINK_ACTIVE_SRT)
+    target_compile_definitions(PlaylinkReceiverDiagnostics PRIVATE PLAYLINK_HAS_SRT)
+endif()
+if(PLAYLINK_ACTIVE_FFMPEG)
+    target_compile_definitions(PlaylinkReceiverDiagnostics PRIVATE PLAYLINK_HAS_FFMPEG)
+endif()
+if(PLAYLINK_ACTIVE_NDI)
+    target_compile_definitions(PlaylinkReceiverDiagnostics PRIVATE PLAYLINK_HAS_NDI)
+endif()
+if(PLAYLINK_ACTIVE_DECKLINK)
+    target_compile_definitions(PlaylinkReceiverDiagnostics PRIVATE PLAYLINK_HAS_DECKLINK)
 endif()
 
 message(STATUS "PlaylinkReceiver modules -> SRT=${PLAYLINK_ACTIVE_SRT} (opt=${ENABLE_SRT}), FFMPEG=${PLAYLINK_ACTIVE_FFMPEG} (opt=${ENABLE_FFMPEG}), NDI=${PLAYLINK_ACTIVE_NDI} (opt=${ENABLE_NDI}), DECKLINK=${PLAYLINK_ACTIVE_DECKLINK} (opt=${ENABLE_DECKLINK})")
