@@ -113,7 +113,7 @@ bool FrameDecoder::Initialize(const DecoderConfig& config, std::string& outError
 }
 
 bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSize,
-                                int64_t pts, DecodedFrame& outFrame, std::string& outError) {
+                                int64_t pts, int64_t dts, DecodedFrame& outFrame, std::string& outError) {
     outError.clear();
     if (!stats_.initialized) {
         outError = "Decoder is not initialized.";
@@ -205,7 +205,8 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
         return false;
     }
     std::memcpy(packet->data, packetData, packetSize);
-    packet->pts = static_cast<int64_t>(pts);
+    packet->pts = pts;
+    packet->dts = dts;
 
     int sendResult = avcodec_send_packet(codecContext_, packet);
     if (sendResult == AVERROR(EAGAIN)) {
@@ -240,6 +241,7 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
     (void)packetData;
     (void)packetSize;
     (void)pts;
+    (void)dts;
     (void)outFrame;
     outError = "FFmpeg support is not enabled in this build.";
     stats_.lastError = outError;
