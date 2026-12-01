@@ -22,6 +22,8 @@ jobs:
         run: cmake --build build --config Release
 
       - name: Run Development Smoke Test
+        env:
+          PLAYLINK_ADMIN_PASSWORD: "CI-only-not-for-production"
         run: .\build\Release\PlaylinkReceiver.exe
 
       - name: Upload Development Harness Artifact
