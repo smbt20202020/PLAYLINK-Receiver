@@ -26,6 +26,9 @@ struct DemuxedVideoPacket {
     int64_t duration = 0;
     int timeBaseNum = 0;
     int timeBaseDen = 1;
+    int fpsNum = 60;
+    int fpsDen = 1;
+    std::vector<uint8_t> codecExtradata;
 };
 
 class MpegTsDemuxer {
@@ -52,6 +55,7 @@ private:
     std::string callbackError_;
     int videoStreamIndex_ = -1;
     bool opened_ = false;
+    bool codecConfigDelivered_ = false;
 };
 
 } // namespace playlink::ingest
