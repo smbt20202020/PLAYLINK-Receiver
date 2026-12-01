@@ -18,12 +18,6 @@ bool GpuDisplayOutput::Open(const std::string& targetId, std::string& outError) 
     outError = "GPU display output backend is not implemented yet.";
     stats_.lastError = outError;
     return false;
-    stats_.targetId = targetId;
-    stats_.kind = OutputKind::GpuDisplay;
-    stats_.sdkCompiled = IsSdkCompiled();
-    stats_.active = true;
-    stats_.lastError.clear();
-    return true;
 }
 
 bool GpuDisplayOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
@@ -33,13 +27,10 @@ bool GpuDisplayOutput::SendFrame(const VideoFrameView& frame, std::string& outEr
         stats_.lastError = outError;
         return false;
     }
-    if (frame.data == nullptr || frame.sizeBytes == 0) {
-        outError = "Empty video frame passed to GPU output.";
-        stats_.lastError = outError;
-        return false;
-    }
-    ++stats_.framesSent;
-    return true;
+    (void)frame;
+    outError = "GPU display output backend is not implemented yet.";
+    stats_.lastError = outError;
+    return false;
 }
 
 void GpuDisplayOutput::Close() {
@@ -235,40 +226,7 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
 }
 
 bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
-    outError.clear();
-    if (!stats_.active) {
-        outError = "DeckLink output is not active.";
-        stats_.lastError = outError;
-        return false;
-    }
-    if (frame.data == nullptr || frame.sizeBytes == 0) {
-        outError = "Empty video frame passed to DeckLink output.";
-        stats_.lastError = outError;
-        return false;
-    }
-
-#if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
-    if (deckLinkOutput_ != nullptr) {
-        IDeckLinkMutableVideoFrame* dlFrame = nullptr;
-        const BMDFrameFlags flags = bmdFrameFlagDefault;
-        if (SUCCEEDED(deckLinkOutput_->CreateVideoFrame(frame.width,
-                                                        frame.height,
-                                                        frame.width * 4,
-                                                        bmdFormat8BitBGRA,
-                                                        flags,
-                                                        &dlFrame)) &&
-            dlFrame != nullptr) {
-            void* dstBytes = nullptr;
-            if (SUCCEEDED(dlFrame->GetBytes(&dstBytes)) && dstBytes != nullptr) {
-                const std::size_t copyBytes = static_cast<std::size_t>(frame.width * frame.height * 4);
-                const std::size_t toCopy = frame.sizeBytes < copyBytes ? frame.sizeBytes : copyBytes;
-                std::memcpy(dstBytes, frame.data, toCopy);
-            }
-            dlFrame->Release();
-        }
-    }
-#endif
-
+    (void)frame;
     outError = "DeckLink frame scheduling is not implemented.";
     stats_.lastError = outError;
     return false;
