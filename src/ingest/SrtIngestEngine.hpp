@@ -7,6 +7,10 @@
 #include <functional>
 #include <string>
 
+#if defined(PLAYLINK_HAS_SRT)
+#include <srt/srt.h>
+#endif
+
 namespace playlink::ingest {
 
 using IngestEventCallback = std::function<void(IngestEventType, const IngestStatus&)>;
@@ -41,8 +45,13 @@ private:
     SrtIngestConfig activeConfig_;
     IngestStatus status_;
     bool hasStream_ = false;
-    int socketHandle_ = -1; // SRTSOCKET when PLAYLINK_HAS_SRT is enabled.
+#if defined(PLAYLINK_HAS_SRT)
+    SRTSOCKET socketHandle_ = SRT_INVALID_SOCK;
+    SRTSOCKET listenerSocketHandle_ = SRT_INVALID_SOCK;
+#else
+    int socketHandle_ = -1;
     int listenerSocketHandle_ = -1;
+#endif
     bool srtInitialized_ = false;
 };
 
