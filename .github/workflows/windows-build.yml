@@ -2,9 +2,10 @@ name: Windows Build & Verify
 
 on:
   push:
-    branches: [ "main", "phase-*" ]
+    branches: [ "main", "phase-*", "playlink/**" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
   build-windows:
@@ -17,14 +18,15 @@ jobs:
       - name: Configure CMake
         run: cmake -B build -A x64
 
-      - name: Build Release
+      - name: Build Development Harness
         run: cmake --build build --config Release
 
-      - name: Run Smoke Test
+      - name: Run Development Smoke Test
         run: .\build\Release\PlaylinkReceiver.exe
 
-      - name: Upload Windows EXE Artifact
+      - name: Upload Development Harness Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PlaylinkReceiver-Windows-x64
+          name: PlaylinkReceiver-DevelopmentHarness-Windows-x64
           path: build/Release/PlaylinkReceiver.exe
+          if-no-files-found: error
