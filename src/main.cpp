@@ -118,9 +118,9 @@ int main() {
     feed1.displayName = ReadEnvOrDefault("PLAYLINK_CHANNEL_NAME", "Live Studio Main");
     feed1.enabled = true;
     feed1.transportRole = TransportRole::Caller;
-    feed1.endpointAddress = ReadEnvOrDefault("PLAYLINK_SRT_HOST", "198.51.100.25");
+    feed1.endpointAddress = ReadEnvOrDefault("PLAYLINK_SRT_HOST", "0.0.0.0");
     feed1.endpointPort = ReadPortOrDefault("PLAYLINK_SRT_PORT", 9998);
-    feed1.connectionSecret = ReadEnvOrDefault("PLAYLINK_SRT_PASSPHRASE", "stream-passphrase-key");
+    feed1.connectionSecret = ReadEnvOrDefault("PLAYLINK_SRT_PASSPHRASE", "");
     feed1.selectedOutputType = "NDI + GPU Display + DeckLink";
 
     const bool runForever = ReadBoolOrDefault("PLAYLINK_RUN_FOREVER", false);
