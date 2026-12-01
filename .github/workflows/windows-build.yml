@@ -60,6 +60,8 @@ jobs:
       - name: Upload Development Harness Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PlaylinkReceiver-DevelopmentHarness-Windows-x64
-          path: build/Release/PlaylinkReceiver.exe
+          name: PlaylinkReceiver-Windows-x64-Development
+          path: |
+            build/Release/PlaylinkReceiver.exe
+            build/Release/PlaylinkReceiverDiagnostics.exe
           if-no-files-found: error
