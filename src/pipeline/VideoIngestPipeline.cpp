@@ -98,7 +98,7 @@ bool VideoIngestPipeline::ReadFrame(decode::DecodedFrame& outFrame, std::string&
             return false;
         }
 
-        const uint64_t pts = packet.pts == std::numeric_limits<int64_t>::min() || packet.pts < 0
+        const uint64_t pts = packet.pts == (std::numeric_limits<int64_t>::min)() || packet.pts < 0
             ? 0
             : static_cast<uint64_t>(packet.pts);
         if (!decoder_.DecodePacket(packet.data.data(), packet.data.size(), pts, outFrame, outError)) {
