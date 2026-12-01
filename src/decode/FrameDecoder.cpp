@@ -93,7 +93,7 @@ bool FrameDecoder::Initialize(const DecoderConfig& config, std::string& outError
 }
 
 bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSize,
-                                uint64_t pts, DecodedFrame& outFrame, std::string& outError) {
+                                int64_t pts, DecodedFrame& outFrame, std::string& outError) {
     outError.clear();
     if (!stats_.initialized) {
         outError = "Decoder is not initialized.";
@@ -110,7 +110,7 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
     // Preserve every frame emitted by the codec. Some codecs can produce
     // multiple frames from one packet, and send_packet may return EAGAIN
     // until previously available frames have been drained.
-    const auto drainFrames = [&](uint64_t fallbackPts) -> bool {
+    const auto drainFrames = [&](int64_t fallbackPts) -> bool {
         for (;;) {
             const int receiveResult = avcodec_receive_frame(codecContext_, frame_);
             if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
@@ -160,8 +160,8 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.fpsNum = config_.fpsNum;
             decoded.fpsDen = config_.fpsDen;
             decoded.pts = frame_->pts == AV_NOPTS_VALUE
-                ? fallbackPts
-                : static_cast<uint64_t>(frame_->pts);
+                ? (fallbackPts < 0 ? 0 : static_cast<uint64_t>(fallbackPts))
+                : (frame_->pts < 0 ? 0 : static_cast<uint64_t>(frame_->pts));
             decodedFrames_.push_back(std::move(decoded));
             ++stats_.framesDecoded;
             av_frame_unref(frame_);
