@@ -104,7 +104,7 @@ bool VideoIngestPipeline::ReadFrame(decode::DecodedFrame& outFrame, std::string&
         // Keep FFmpeg's AV_NOPTS_VALUE/negative timestamp semantics intact
         // until the decoder maps unavailable output timestamps to zero.
         const int64_t pts = packet.pts;
-        if (!decoder_.DecodePacket(packet.data.data(), packet.data.size(), pts, outFrame, outError)) {
+        if (!decoder_.DecodePacket(packet.data.data(), packet.data.size(), pts, packet.dts, outFrame, outError)) {
             return false;
         }
         if (!outFrame.pixels.empty()) {
