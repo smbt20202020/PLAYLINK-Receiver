@@ -61,6 +61,25 @@ bool FrameDecoder::Initialize(const DecoderConfig& config, std::string& outError
     }
     codecContext_->width = config.width;
     codecContext_->height = config.height;
+    if (!config.codecExtradata.empty()) {
+        if (config.codecExtradata.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            outError = "Codec initialization data is too large.";
+            Shutdown();
+            stats_.lastError = outError;
+            return false;
+        }
+        const auto extraSize = static_cast<int>(config.codecExtradata.size());
+        codecContext_->extradata = static_cast<uint8_t*>(av_mallocz(
+            static_cast<std::size_t>(extraSize) + AV_INPUT_BUFFER_PADDING_SIZE));
+        if (!codecContext_->extradata) {
+            outError = "Could not allocate FFmpeg codec initialization data.";
+            Shutdown();
+            stats_.lastError = outError;
+            return false;
+        }
+        std::memcpy(codecContext_->extradata, config.codecExtradata.data(), config.codecExtradata.size());
+        codecContext_->extradata_size = extraSize;
+    }
     const int timeBaseNum = config.timeBaseNum > 0 ? config.timeBaseNum : config.fpsDen;
     const int timeBaseDen = config.timeBaseDen > 0 ? config.timeBaseDen : config.fpsNum;
     codecContext_->pkt_timebase = AVRational{timeBaseNum, timeBaseDen};
