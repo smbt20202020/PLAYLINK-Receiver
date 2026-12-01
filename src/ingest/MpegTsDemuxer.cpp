@@ -23,7 +23,8 @@ MpegTsDemuxer::~MpegTsDemuxer() {
     Close();
 }
 
-bool MpegTsDemuxer::Open(TransportReadCallback reader, std::string& outError) {
+bool MpegTsDemuxer::Open(TransportReadCallback reader, std::string& outError,
+                          CancelCallback cancelCallback) {
     outError.clear();
     Close();
     if (!reader) {
@@ -32,6 +33,7 @@ bool MpegTsDemuxer::Open(TransportReadCallback reader, std::string& outError) {
     }
 #if defined(PLAYLINK_HAS_FFMPEG)
     reader_ = std::move(reader);
+    cancelCallback_ = std::move(cancelCallback);
     constexpr int ioBufferSize = 32768;
     auto* ioBuffer = static_cast<uint8_t*>(av_malloc(ioBufferSize));
     if (!ioBuffer) {
@@ -190,6 +192,7 @@ void MpegTsDemuxer::Close() {
     }
 #endif
     reader_ = {};
+    cancelCallback_ = {};
     callbackError_.clear();
     videoStreamIndex_ = -1;
     codecConfigDelivered_ = false;
@@ -212,9 +215,12 @@ int MpegTsDemuxer::ReadTransport(uint8_t* buffer, int bufferSize) {
     // however, needs a little time to receive PAT/PMT and the first video
     // packets. Wait here (on the ingest worker, never the UI thread) for a
     // bounded period instead of making avformat_open_input fail immediately.
-    constexpr int maxWaitIterations = 500;
     constexpr auto retryDelay = std::chrono::milliseconds(10);
-    for (int attempt = 0; attempt < maxWaitIterations; ++attempt) {
+    for (;;) {
+        if (cancelCallback_ && cancelCallback_()) {
+            callbackError_ = "SRT reception was stopped.";
+            return AVERROR_EXIT;
+        }
         const int bytesRead = reader_(buffer, bufferSize, callbackError_);
         if (bytesRead > 0) {
             callbackError_.clear();
@@ -228,7 +234,6 @@ int MpegTsDemuxer::ReadTransport(uint8_t* buffer, int bufferSize) {
         }
         std::this_thread::sleep_for(retryDelay);
     }
-    return AVERROR(EAGAIN);
 }
 #endif
 
