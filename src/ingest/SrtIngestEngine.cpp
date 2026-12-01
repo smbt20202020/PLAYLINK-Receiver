@@ -52,27 +52,27 @@ bool SrtIngestEngine::IsNativeSrtCompiled() {
 }
 
 void SrtIngestEngine::SetEventCallback(IngestEventCallback callback) {
-    callback_ = std::move(callback);
+    callback_ = std::move(callback)
 }
 
-bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& outError) {
+bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& outError) 
     outError.clear();
     if (config.channelId.empty()) {
         outError = "Channel ID is required to start ingestion.";
         return false;
     }
     if (config.port <= 0 || config.port > 65535) {
-        outError = "Invalid port number.";
+        outError = "Invalid port number."
         return false;
     }
-    if (config.role == playlink::core::TransportRole::Caller && config.host.empty()) {
+    if (config.role == playlink::core::TransportRole::Caller && config.host.empty()) 
         outError = "Remote host is required in Caller mode.";
         return false;
     }
 
     if (!channelManager_.StartChannel(config.channelId, outError)) {
         return false;
-    }
+    
 
     activeConfig_ = config;
     hasStream_ = true;
@@ -148,14 +148,14 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
                 const int acceptErr = srt_getlasterror(nullptr);
                 if (acceptErr == SRT_EASYNCRCV || acceptErr == SRT_ETIMEOUT) {
                     return 0;
-                }
+                
                 return 0;
             }
             socketHandle_ = static_cast<int>(accepted);
         } else {
             outError = "SRT socket is not open.";
             return -1;
-        }
+        
     }
 
     const int received = srt_recvmsg(static_cast<SRTSOCKET>(socketHandle_),
@@ -164,7 +164,7 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
     if (received == SRT_ERROR) {
         const int lastErr = srt_getlasterror(nullptr);
         if (lastErr == SRT_EASYNCRCV || lastErr == SRT_ETIMEOUT) {
-            return 0;
+            return 0
         }
         outError = std::string("SRT receive error: ") + srt_getlasterror_str();
         HandleConnectionLost(channelId, outError, outError);
@@ -173,7 +173,7 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
     if (received > 0) {
         status_.totalBytesReceived += static_cast<std::size_t>(received);
     }
-    return received;
+    return received
 #else
     (void)buffer;
     (void)capacity;
