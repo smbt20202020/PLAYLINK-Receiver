@@ -4,6 +4,9 @@
 #include <cerrno>
 #include <cstring>
 #include <limits>
+#include <thread>
+#include <chrono>
+#include <utility>
 
 #if defined(PLAYLINK_HAS_FFMPEG)
 extern "C" {
@@ -114,6 +117,7 @@ bool MpegTsDemuxer::Open(TransportReadCallback reader, std::string& outError) {
 
 bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::string& outError) {
     outError.clear();
+    outPacket = {};
 #if defined(PLAYLINK_HAS_FFMPEG)
     if (!opened_ || !formatContext_ || !packet_) {
         outError = "MPEG-TS demuxer is not open.";
@@ -192,15 +196,27 @@ int MpegTsDemuxer::ReadTransport(uint8_t* buffer, int bufferSize) {
     if (!reader_ || !buffer || bufferSize <= 0) {
         return AVERROR(EINVAL);
     }
-    const int bytesRead = reader_(buffer, bufferSize, callbackError_);
-    if (bytesRead > 0) {
-        callbackError_.clear();
-        return bytesRead;
+    // SRT polling is deliberately non-blocking. FFmpeg's probing stage,
+    // however, needs a little time to receive PAT/PMT and the first video
+    // packets. Wait here (on the ingest worker, never the UI thread) for a
+    // bounded period instead of making avformat_open_input fail immediately.
+    constexpr int maxWaitIterations = 500;
+    constexpr auto retryDelay = std::chrono::milliseconds(10);
+    for (int attempt = 0; attempt < maxWaitIterations; ++attempt) {
+        const int bytesRead = reader_(buffer, bufferSize, callbackError_);
+        if (bytesRead > 0) {
+            callbackError_.clear();
+            return bytesRead;
+        }
+        if (bytesRead < 0) {
+            if (callbackError_.empty()) {
+                callbackError_ = "SRT transport reader failed.";
+            }
+            return AVERROR(EIO);
+        }
+        std::this_thread::sleep_for(retryDelay);
     }
-    if (bytesRead == 0) {
-        return AVERROR(EAGAIN);
-    }
-    return AVERROR(EIO);
+    return AVERROR(EAGAIN);
 }
 #endif
 
