@@ -68,7 +68,7 @@ public:
     FrameDecoder& operator=(const FrameDecoder&) = delete;
 
     bool Initialize(const DecoderConfig& config, std::string& outError);
-    bool DecodePacket(const uint8_t* packetData, std::size_t packetSize, int64_t pts,
+    bool DecodePacket(const uint8_t* packetData, std::size_t packetSize, int64_t pts, int64_t dts,
                       DecodedFrame& outFrame, std::string& outError);
     void Shutdown();
     DecoderStats GetStats() const { return stats_; }
