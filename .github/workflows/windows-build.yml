@@ -55,7 +55,14 @@ jobs:
         run: cmake --build build --config Release --parallel
 
       - name: Run Development Diagnostics
-        run: .\build\Release\PlaylinkReceiver.exe
+        run: .\\build\\Release\\PlaylinkReceiverDiagnostics.exe
+
+      - name: Verify Windows GUI executable
+        shell: pwsh
+        run: |
+          $gui = Join-Path $env:GITHUB_WORKSPACE "build/Release/PlaylinkReceiver.exe"
+          if (-not (Test-Path $gui)) { throw "Windows GUI executable was not produced." }
+          Write-Host "Windows GUI executable found: $gui"
 
       - name: Upload Development Harness Artifact
         uses: actions/upload-artifact@v4
