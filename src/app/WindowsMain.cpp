@@ -305,7 +305,15 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         return 0;
     case WM_APP_STATUS: {
         std::unique_ptr<std::wstring> status(reinterpret_cast<std::wstring*>(lParam));
-        if (status && !g_closing) SetStatus(status->c_str());
+        if (status && !g_closing) {
+            SetStatus(status->c_str());
+            // A connection or decode failure can end the worker without the
+            // user pressing Stop. Re-enable Start once the worker has exited.
+            if (g_worker && !g_worker->IsRunning() && !g_stopPending) {
+                EnableWindow(g_startButton, TRUE);
+                EnableWindow(g_stopButton, FALSE);
+            }
+        }
         return 0;
     }
     case WM_APP_STOPPED:
