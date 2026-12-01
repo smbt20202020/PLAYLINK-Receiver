@@ -54,6 +54,8 @@ if(WIN32)
     # The user-facing Windows application uses the native Win32 shell.
     add_executable(PlaylinkReceiver WIN32
         src/app/WindowsMain.cpp
+        src/app/ReceiverWorker.hpp
+        src/app/ReceiverWorker.cpp
         ${CORE_SOURCES}
         ${INGEST_SOURCES}
         ${DECODE_SOURCES}
