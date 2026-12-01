@@ -154,6 +154,17 @@ bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::stri
             outPacket.duration = packet_->duration;
             outPacket.timeBaseNum = stream->time_base.num;
             outPacket.timeBaseDen = stream->time_base.den;
+            const AVRational frameRate = stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0
+                ? stream->avg_frame_rate : stream->r_frame_rate;
+            if (frameRate.num > 0 && frameRate.den > 0) {
+                outPacket.fpsNum = frameRate.num;
+                outPacket.fpsDen = frameRate.den;
+            }
+            if (!codecConfigDelivered_ && parameters->extradata && parameters->extradata_size > 0) {
+                outPacket.codecExtradata.assign(parameters->extradata,
+                    parameters->extradata + parameters->extradata_size);
+                codecConfigDelivered_ = true;
+            }
             av_packet_unref(packet_);
             return true;
         }
@@ -181,6 +192,7 @@ void MpegTsDemuxer::Close() {
     reader_ = {};
     callbackError_.clear();
     videoStreamIndex_ = -1;
+    codecConfigDelivered_ = false;
     opened_ = false;
 }
 
