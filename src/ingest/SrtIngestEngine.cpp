@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 
 #if defined(PLAYLINK_HAS_SRT)
 #include <srt/srt.h>
@@ -67,6 +68,15 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
         outError = "Remote host is required in Caller mode.";
         return false;
     }
+    if (config.latencyMs < 0 || config.recvTimeoutMs < 0) {
+        outError = "SRT latency and receive timeout must not be negative.";
+        return false;
+    }
+    if (!config.passphrase.empty() &&
+        (config.pbKeyLen != 16 && config.pbKeyLen != 24 && config.pbKeyLen != 32)) {
+        outError = "SRT encryption key length must be 16, 24, or 32 bytes.";
+        return false;
+    }
 
 #if !defined(PLAYLINK_HAS_SRT)
     outError = "Native libsrt support is not included in this build. No SRT connection was opened.";
@@ -95,10 +105,15 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
 
 #if defined(PLAYLINK_HAS_SRT)
     if (!OpenNativeSocket(outError)) {
+        CloseNativeSocket();
+        hasStream_ = false;
+        status_.active = false;
         status_.connected = false;
         status_.lastMessage = outError;
         channelManager_.SetChannelConnected(config.channelId, false);
         channelManager_.SetChannelState(config.channelId, playlink::core::ChannelRunState::Error);
+        std::string stopError;
+        channelManager_.StopChannel(config.channelId, stopError);
         EmitEvent(IngestEventType::Failed, status_);
         return false;
     }
@@ -148,6 +163,10 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
     }
     if (buffer == nullptr || capacity == 0) {
         outError = "Receive buffer is empty.";
+        return -1;
+    }
+    if (capacity > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        outError = "Receive buffer capacity exceeds the maximum supported SRT message size.";
         return -1;
     }
 
