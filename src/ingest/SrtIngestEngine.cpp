@@ -260,16 +260,14 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
     const int rcvTimeout = activeConfig_.recvTimeoutMs;
     srt_setsockopt(sock, 0, SRTO_RCVTIMEO, &rcvTimeout, sizeof(rcvTimeout));
 
-    // Listener polling must not block the application's receive loop while
-    // waiting for the first caller to connect.
-    if (activeConfig_.role == playlink::core::TransportRole::Listener) {
-        const bool receiveSync = false;
-        if (srt_setsockopt(sock, 0, SRTO_RCVSYN, &receiveSync, sizeof(receiveSync)) == SRT_ERROR) {
-            outError = std::string("Could not enable non-blocking SRT listener: ") + srt_getlasterror_str();
-            srt_close(sock);
-            freeaddrinfo(res);
-            return false;
-        }
+    // Keep receive polling non-blocking in both Caller and Listener modes.
+    // The demuxer owns its bounded wait/retry policy on the ingest worker.
+    const bool receiveSync = false;
+    if (srt_setsockopt(sock, 0, SRTO_RCVSYN, &receiveSync, sizeof(receiveSync)) == SRT_ERROR) {
+        outError = std::string("Could not enable non-blocking SRT receive: ") + srt_getlasterror_str();
+        srt_close(sock);
+        freeaddrinfo(res);
+        return false;
     }
 
     if (!activeConfig_.passphrase.empty()) {
