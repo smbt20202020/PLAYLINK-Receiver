@@ -19,7 +19,8 @@ VideoIngestPipeline::~VideoIngestPipeline() {
     Close();
 }
 
-bool VideoIngestPipeline::Open(const std::string& channelId, std::string& outError) {
+bool VideoIngestPipeline::Open(const std::string& channelId, std::string& outError,
+                               std::function<bool()> cancelCallback) {
     outError.clear();
     Close();
     if (channelId.empty()) {
@@ -38,7 +39,7 @@ bool VideoIngestPipeline::Open(const std::string& channelId, std::string& outErr
                     reinterpret_cast<unsigned char*>(buffer),
                     static_cast<std::size_t>(capacity), readError);
             },
-            outError)) {
+            outError, std::move(cancelCallback))) {
         Close();
         return false;
     }
