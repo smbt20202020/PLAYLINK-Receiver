@@ -158,7 +158,13 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
             int addrLen = sizeof(clientAddr);
             const SRTSOCKET accepted = srt_accept(listenerSocketHandle_, &clientAddr, &addrLen);
             if (accepted == SRT_INVALID_SOCK) {
-                return 0;
+                const int acceptError = srt_getlasterror(nullptr);
+                if (acceptError == SRT_EASYNCRCV || acceptError == SRT_ETIMEOUT) {
+                    return 0;
+                }
+                outError = std::string("SRT accept error: ") + srt_getlasterror_str();
+                HandleConnectionLost(channelId, outError, outError);
+                return -1;
             }
             socketHandle_ = accepted;
             status_.connected = true;
@@ -234,6 +240,18 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
 
     const int rcvTimeout = activeConfig_.recvTimeoutMs;
     srt_setsockopt(sock, 0, SRTO_RCVTIMEO, &rcvTimeout, sizeof(rcvTimeout));
+
+    // Listener polling must not block the application's receive loop while
+    // waiting for the first caller to connect.
+    if (activeConfig_.role == playlink::core::TransportRole::Listener) {
+        const bool receiveSync = false;
+        if (srt_setsockopt(sock, 0, SRTO_RCVSYN, &receiveSync, sizeof(receiveSync)) == SRT_ERROR) {
+            outError = std::string("Could not enable non-blocking SRT listener: ") + srt_getlasterror_str();
+            srt_close(sock);
+            freeaddrinfo(res);
+            return false;
+        }
+    }
 
     if (!activeConfig_.passphrase.empty()) {
         const int keyLen = activeConfig_.pbKeyLen;
