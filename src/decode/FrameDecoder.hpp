@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "output/OutputDevice.hpp"
 
@@ -7,13 +7,15 @@
 #include <string>
 #include <vector>
 
+#if defined(PLAYLINK_HAS_FFMPEG)
+struct AVCodecContext;
+struct AVFrame;
+struct SwsContext;
+#endif
+
 namespace playlink::decode {
 
-enum class CodecKind {
-    H264,
-    Hevc,
-    RawPassthrough
-};
+enum class CodecKind { H264, HEVC, RawPassthrough };
 
 struct DecoderConfig {
     CodecKind codec = CodecKind::H264;
@@ -21,7 +23,7 @@ struct DecoderConfig {
     int height = 1080;
     int fpsNum = 60;
     int fpsDen = 1;
-    bool preferHardwareAccel = true;
+    bool preferHardwareAccel = false;
 };
 
 struct DecodedFrame {
@@ -31,7 +33,6 @@ struct DecodedFrame {
     int fpsNum = 60;
     int fpsDen = 1;
     uint64_t pts = 0;
-
     playlink::output::VideoFrameView AsView() const {
         playlink::output::VideoFrameView view;
         view.data = pixels.empty() ? nullptr : pixels.data();
@@ -55,14 +56,25 @@ struct DecoderStats {
 
 class FrameDecoder {
 public:
+    FrameDecoder() = default;
+    ~FrameDecoder();
+    FrameDecoder(const FrameDecoder&) = delete;
+    FrameDecoder& operator=(const FrameDecoder&) = delete;
+
     bool Initialize(const DecoderConfig& config, std::string& outError);
-    bool DecodePacket(const uint8_t* packetData, std::size_t packetSize, uint64_t pts, DecodedFrame& outFrame, std::string& outError);
+    bool DecodePacket(const uint8_t* packetData, std::size_t packetSize, uint64_t pts,
+                      DecodedFrame& outFrame, std::string& outError);
     void Shutdown();
     DecoderStats GetStats() const { return stats_; }
 
 private:
     DecoderConfig config_;
     DecoderStats stats_;
+#if defined(PLAYLINK_HAS_FFMPEG)
+    AVCodecContext* codecContext_ = nullptr;
+    AVFrame* frame_ = nullptr;
+    SwsContext* swsContext_ = nullptr;
+#endif
 };
 
 } // namespace playlink::decode
