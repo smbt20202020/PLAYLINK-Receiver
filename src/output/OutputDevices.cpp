@@ -13,6 +13,23 @@
 
 namespace playlink::output {
 
+#if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
+namespace {
+std::string BstrToUtf8(BSTR value) {
+    if (value == nullptr) return {};
+    const int chars = static_cast<int>(SysStringLen(value));
+    if (chars <= 0) return {};
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, value, chars,
+                                          nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) return {};
+    std::string result(static_cast<std::size_t>(bytes), '\\0');
+    WideCharToMultiByte(CP_UTF8, 0, value, chars, result.data(),
+                        bytes, nullptr, nullptr);
+    return result;
+}
+} // namespace
+#endif
+
 bool GpuDisplayOutput::Open(const std::string& targetId, std::string& outError) {
     outError.clear();
     if (targetId.empty()) {
@@ -247,8 +264,7 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
     while (iterator->Next(&candidate) == S_OK) {
         BSTR bstrName = nullptr;
         if (candidate->GetDisplayName(&bstrName) == S_OK && bstrName != nullptr) {
-            _bstr_t wrapped(bstrName);
-            const std::string devName = static_cast<const char*>(wrapped);
+            const std::string devName = BstrToUtf8(bstrName);
             SysFreeString(bstrName);
             if (targetId == "0" || devName.find(targetId) != std::string::npos) {
                 deckLinkDevice_ = candidate;
