@@ -22,7 +22,7 @@ std::string BstrToUtf8(BSTR value) {
     const int bytes = WideCharToMultiByte(CP_UTF8, 0, value, chars,
                                           nullptr, 0, nullptr, nullptr);
     if (bytes <= 0) return {};
-    std::string result(static_cast<std::size_t>(bytes), '\\0');
+    std::string result(static_cast<std::size_t>(bytes), '\0');
     WideCharToMultiByte(CP_UTF8, 0, value, chars, result.data(),
                         bytes, nullptr, nullptr);
     return result;
