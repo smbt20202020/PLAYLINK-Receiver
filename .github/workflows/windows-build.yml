@@ -15,10 +15,23 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure CMake
-        run: cmake -B build -A x64
+      - name: Configure vcpkg environment
+        shell: pwsh
+        run: |
+          $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $env:VCPKG_ROOT) {
+            throw "VCPKG_INSTALLATION_ROOT is not available on this runner."
+          }
+          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Build Development Harness
+      - name: Configure CMake with native media dependencies
+        run: >
+          cmake -B build -A x64
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DENABLE_SRT=ON
+          -DENABLE_FFMPEG=ON
+
+      - name: Build native transport and decoder modules
         run: cmake --build build --config Release
 
       - name: Run Development Diagnostics
