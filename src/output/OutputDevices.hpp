@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #if defined(PLAYLINK_HAS_NDI)
 #include <Processing.NDI.Lib.h>
