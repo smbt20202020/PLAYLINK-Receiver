@@ -181,8 +181,14 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         }
         while (!stopRequested_.load()) {
             decode::DecodedFrame frame;
+            decode::DecodedAudioFrame audioFrame;
+            bool isAudioFrame = false;
             error.clear();
-            if (pipeline.ReadFrame(frame, error)) {
+            if (pipeline.ReadNextMediaFrame(frame, audioFrame, isAudioFrame, error)) {
+                // Consume and decode audio in the same ordered demux loop as video.
+                // Audio output-device scheduling is a separate follow-up; never let
+                // unconsumed audio packets accumulate in the demuxer's bounded queue.
+                if (isAudioFrame) continue;
                 if (!frame.pixels.empty()) {
                     if (frameCallbackActive) {
                         try {
