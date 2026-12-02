@@ -218,7 +218,7 @@ int MpegTsDemuxer::ReadTransport(uint8_t* buffer, int bufferSize) {
     // SRT polling is deliberately non-blocking. FFmpeg's probing stage,
     // however, needs a little time to receive PAT/PMT and the first video
     // packets. Wait here (on the ingest worker, never the UI thread) for a
-    // bounded period instead of making avformat_open_input fail immediately.
+    // cancellable wait instead of making avformat_open_input fail immediately.
     constexpr auto retryDelay = std::chrono::milliseconds(10);
     for (;;) {
         if (cancelCallback_ && cancelCallback_()) {
