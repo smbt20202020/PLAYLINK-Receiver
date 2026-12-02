@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+namespace playlink::decode {
+
+// Shared 48 kHz presentation timeline for decoded audio and video.
+// This is a deterministic clock-mapping primitive, not a real-time output
+// thread: callers supply a monotonic clock reading and decide when to wait.
+class MediaTimeline {
+public:
+    static constexpr int64_t kSamplesPerSecond = 48000;
+    static constexpr int64_t kNoTimestamp = (std::numeric_limits<int64_t>::min)();
+
+    void Reset() noexcept {
+        anchored_ = false;
+        mediaAnchorSamples_ = 0;
+        monotonicAnchorNs_ = 0;
+    }
+
+    bool IsAnchored() const noexcept { return anchored_; }
+
+    // Maps a decoded PTS (in 48 kHz samples) to an absolute monotonic deadline.
+    // Missing PTS is rejected: callers must not invent timing from packet order.
+    // Audio and video using the same PTS receive the same deadline.
+    bool ToDeadline(int64_t ptsSamples, int64_t monotonicNowNs,
+                    int64_t& deadlineNs) noexcept {
+        if (ptsSamples == kNoTimestamp) return false;
+
+        if (!anchored_) {
+            mediaAnchorSamples_ = ptsSamples;
+            monotonicAnchorNs_ = monotonicNowNs;
+            anchored_ = true;
+        }
+
+        const long double sampleDelta =
+            static_cast<long double>(ptsSamples) -
+            static_cast<long double>(mediaAnchorSamples_);
+        const long double candidate =
+            static_cast<long double>(monotonicAnchorNs_) +
+            sampleDelta * 1000000000.0L /
+                static_cast<long double>(kSamplesPerSecond);
+
+        if (!std::isfinite(candidate) ||
+            candidate < static_cast<long double>((std::numeric_limits<int64_t>::min)()) ||
+            candidate > static_cast<long double>((std::numeric_limits<int64_t>::max)())) {
+            return false;
+        }
+
+        deadlineNs = static_cast<int64_t>(std::round(candidate));
+        return true;
+    }
+
+private:
+    bool anchored_ = false;
+    int64_t mediaAnchorSamples_ = 0;
+    int64_t monotonicAnchorNs_ = 0;
+};
+
+} // namespace playlink::decode
