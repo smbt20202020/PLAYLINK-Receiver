@@ -39,6 +39,7 @@ struct DecodedFrame {
     int fpsNum = 60;
     int fpsDen = 1;
     uint64_t pts = 0;
+    int64_t ptsSamples = 0;
     playlink::output::VideoFrameView AsView() const {
         playlink::output::VideoFrameView view;
         view.data = pixels.empty() ? nullptr : pixels.data();
@@ -48,6 +49,7 @@ struct DecodedFrame {
         view.fpsNum = fpsNum;
         view.fpsDen = fpsDen;
         view.pts = pts;
+        view.ptsSamples = ptsSamples;
         return view;
     }
 };
