@@ -8,6 +8,7 @@
 #include "output/OutputDevices.hpp"
 #include "decode/MediaPresentationScheduler.hpp"
 #include "decode/MediaStartupPolicy.hpp"
+#include "decode/PresentationWait.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -228,8 +229,8 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             int64_t deadlineNs = 0;
             if (!scheduler.DeadlineFor(ptsSamples, deadlineNs)) return false;
             const auto deadline = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadlineNs));
-            if (deadline > std::chrono::steady_clock::now()) std::this_thread::sleep_until(deadline);
-            return true;
+            return decode::WaitUntilPresentationDeadline(
+                deadline, [this]() { return stopRequested_.load(); });
         };
 
         while (!stopRequested_.load()) {
