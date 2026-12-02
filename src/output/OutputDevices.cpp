@@ -1,6 +1,7 @@
 #include "output/OutputDevices.hpp"
 
 #include <cstring>
+#include <cmath>
 #include <vector>
 #include <string>
 #include <utility>
