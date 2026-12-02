@@ -60,6 +60,10 @@ private:
     AudioDecoderConfig config_;
     AudioDecoderStats stats_;
     std::deque<DecodedAudioFrame> decodedFrames_;
+    // Timestamp of the most recently accepted packet, retained across calls
+    // for codecs that emit delayed frames without their own timestamps.
+    int64_t lastAcceptedPacketPts_ = 0;
+    bool hasAcceptedPacketPts_ = false;
 #if defined(PLAYLINK_HAS_FFMPEG)
     AVCodecContext* codecContext_ = nullptr;
     AVFrame* frame_ = nullptr;
