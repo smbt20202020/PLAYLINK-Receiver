@@ -150,6 +150,8 @@ void StartWorker(HWND hwnd) {
     playlink::app::ReceiverOutputConfig outputConfig;
     outputConfig.ndiEnabled = IsDlgButtonChecked(hwnd, ID_NDI) == BST_CHECKED;
     outputConfig.ndiName = "PLAYLINK Receiver";
+    outputConfig.sdiEnabled = IsDlgButtonChecked(hwnd, ID_SDI) == BST_CHECKED;
+    outputConfig.sdiDevice = ReadText(hwnd, ID_SDI_DEVICE);
     const HWND target = hwnd;
     const bool started = g_worker->Start(
         std::move(config), std::move(outputConfig),
@@ -243,13 +245,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         AddLabel(hwnd, L"Stream ID (optional)", 45, 273, 150);
         AddControl(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 205, 270, 430, 26, ID_STREAM_ID);
 
-        AddControl(hwnd, L"BUTTON", L"Video outputs (device routing integration pending)",
+        AddControl(hwnd, L"BUTTON", L"Video outputs",
                    BS_GROUPBOX, 24, 315, 690, 100);
         AddControl(hwnd, L"BUTTON", L"NDI output", BS_AUTOCHECKBOX, 48, 350, 150, 26, ID_NDI);
 #if !defined(PLAYLINK_HAS_NDI)
         EnableWindow(GetDlgItem(hwnd, ID_NDI), FALSE);
 #endif
-        AddControl(hwnd, L"BUTTON", L"DeckLink SDI output (scheduling pending)", BS_AUTOCHECKBOX | WS_DISABLED, 230, 350, 280, 26, ID_SDI);
+        AddControl(hwnd, L"BUTTON", L"DeckLink SDI output", BS_AUTOCHECKBOX, 230, 350, 280, 26, ID_SDI);
         AddLabel(hwnd, L"Detected DeckLink device", 48, 382, 160, 24);
         HWND deckLinkDevices = AddControl(hwnd, L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
                                           215, 378, 400, 180, ID_SDI_DEVICE);
@@ -262,17 +264,21 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 SendMessageW(deckLinkDevices, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
             }
             SendMessageW(deckLinkDevices, CB_SETCURSEL, 0, 0);
+            EnableWindow(GetDlgItem(hwnd, ID_SDI), TRUE);
         } else {
             const std::wstring label = Utf8ToWide(discoveryError);
             SendMessageW(deckLinkDevices, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
             SendMessageW(deckLinkDevices, CB_SETCURSEL, 0, 0);
+            EnableWindow(GetDlgItem(hwnd, ID_SDI), FALSE);
+            EnableWindow(deckLinkDevices, FALSE);
         }
 #else
         SendMessageW(deckLinkDevices, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"DeckLink SDK not included in this build"));
         SendMessageW(deckLinkDevices, CB_SETCURSEL, 0, 0);
         EnableWindow(deckLinkDevices, FALSE);
+        EnableWindow(GetDlgItem(hwnd, ID_SDI), FALSE);
 #endif
-        AddLabel(hwnd, L"Install hardware drivers separately. SDI frame scheduling is still under development.",
+        AddLabel(hwnd, L"Install Blackmagic Desktop Video drivers separately. Output mode follows the incoming video format.",
                  48, 410, 635, 22);
 
         AddControl(hwnd, L"BUTTON", L"Receiver status", BS_GROUPBOX, 24, 430, 690, 105);
