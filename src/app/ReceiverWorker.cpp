@@ -192,6 +192,20 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                 break;
             }
 
+            // A Caller reconnect can fail while the engine remains active
+            // and schedules another retry. Do not probe FFmpeg without a
+            // connected transport: doing so would report the same failure a
+            // second time and consume two retry attempts per reconnect cycle.
+            // Listener mode is intentionally allowed to remain disconnected
+            // here; its non-blocking accept loop waits for the next Caller.
+            if (config.role == core::TransportRole::Caller &&
+                !reconnectStatus.connected) {
+                report(reconnectStatus.lastMessage.empty()
+                    ? "SRT caller reconnect failed; another attempt is scheduled."
+                    : reconnectStatus.lastMessage);
+                continue;
+            }
+
             report("SRT transport restored; reopening MPEG-TS decoder...");
             if (!pipeline.Open(config.channelId, error,
                                [this]() { return stopRequested_.load(); })) {
