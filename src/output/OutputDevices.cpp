@@ -5,6 +5,8 @@
 #include <string>
 #include <utility>
 #include <limits>
+#include <atomic>
+#include <new>
 
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
 #include <windows.h>
@@ -28,6 +30,44 @@ std::string BstrToUtf8(BSTR value) {
                         bytes, nullptr, nullptr);
     return result;
 }
+class DeckLinkFrameCompletionCallback final : public IDeckLinkVideoOutputCallback {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, LPVOID* object) override {
+        if (object == nullptr) return E_POINTER;
+        *object = nullptr;
+        if (IsEqualIID(iid, IID_IUnknown) ||
+            IsEqualIID(iid, IID_IDeckLinkVideoOutputCallback)) {
+            *object = static_cast<IDeckLinkVideoOutputCallback*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return ++references_;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG remaining = --references_;
+        if (remaining == 0) delete this;
+        return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE ScheduledFrameCompleted(
+        IDeckLinkVideoFrame* completedFrame,
+        BMDOutputFrameCompletionResult /*result*/) override {
+        if (completedFrame != nullptr) completedFrame->Release();
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE ScheduledPlaybackHasStopped() override {
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> references_{1};
+};
 } // namespace
 #endif
 
@@ -349,6 +389,7 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
         stats_.lastError = outError;
         return false;
     }
+
     const std::size_t width = static_cast<std::size_t>(frame.width);
     const std::size_t height = static_cast<std::size_t>(frame.height);
     const std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
@@ -372,7 +413,9 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
 
         IDeckLinkDisplayMode* candidate = nullptr;
         IDeckLinkDisplayMode* selected = nullptr;
-        long long bestRateError = (std::numeric_limits<long long>::max)();
+        long double bestRelativeRateError = (std::numeric_limits<long double>::max)();
+        BMDTimeValue selectedDuration = 0;
+        BMDTimeScale selectedTimeScale = 0;
         while (modeIterator->Next(&candidate) == S_OK) {
             if (candidate->GetWidth() == frame.width &&
                 candidate->GetHeight() == frame.height) {
@@ -380,14 +423,19 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
                 BMDTimeScale timeScale = 0;
                 if (SUCCEEDED(candidate->GetFrameRate(&duration, &timeScale)) &&
                     duration > 0 && timeScale > 0) {
-                    const long long lhs = static_cast<long long>(timeScale) * frame.fpsDen;
-                    const long long rhs = static_cast<long long>(duration) * frame.fpsNum;
-                    const long long rateError = lhs > rhs ? lhs - rhs : rhs - lhs;
-                    if (rateError < bestRateError) {
-                        if (selected) selected->Release();
+                    const long double inputRate =
+                        static_cast<long double>(frame.fpsNum) / frame.fpsDen;
+                    const long double modeRate =
+                        static_cast<long double>(timeScale) / duration;
+                    const long double relativeError =
+                        std::fabs(modeRate - inputRate) / inputRate;
+                    if (relativeError < bestRelativeRateError) {
+                        if (selected != nullptr) selected->Release();
                         selected = candidate;
                         selected->AddRef();
-                        bestRateError = rateError;
+                        selectedDuration = duration;
+                        selectedTimeScale = timeScale;
+                        bestRelativeRateError = relativeError;
                     }
                 }
             }
@@ -396,14 +444,22 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
         }
         modeIterator->Release();
 
-        if (!selected) {
-            outError = "No DeckLink output mode matches the incoming video dimensions.";
+        // Do not silently run the source at a materially different cadence.
+        // A 0.1% tolerance accepts common rational-rate representations while
+        // rejecting a 25 fps source on a 30 fps output mode, for example.
+        if (selected == nullptr || bestRelativeRateError > 0.001L) {
+            if (selected != nullptr) selected->Release();
+            outError = "No DeckLink output mode matches the incoming dimensions and frame rate.";
             stats_.lastError = outError;
             return false;
         }
 
         displayMode_ = selected->GetDisplayMode();
         selected->Release();
+        scheduleFrameDuration_ = selectedDuration;
+        scheduleTimeScale_ = selectedTimeScale;
+        nextDisplayTime_ = 0;
+        scheduledFrameCount_ = 0;
         hr = deckLinkOutput_->EnableVideoOutput(displayMode_, bmdVideoOutputFlagDefault);
         if (FAILED(hr)) {
             outError = "DeckLink could not enable the selected video output mode.";
@@ -412,6 +468,21 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
             return false;
         }
         videoOutputEnabled_ = true;
+
+        frameCompletionCallback_ = new (std::nothrow) DeckLinkFrameCompletionCallback();
+        if (frameCompletionCallback_ == nullptr) {
+            outError = "Could not allocate the DeckLink frame completion callback.";
+            stats_.lastError = outError;
+            Close();
+            return false;
+        }
+        hr = deckLinkOutput_->SetScheduledFrameCompletionCallback(frameCompletionCallback_);
+        if (FAILED(hr)) {
+            outError = "DeckLink rejected the scheduled-frame completion callback.";
+            stats_.lastError = outError;
+            Close();
+            return false;
+        }
     }
 
     IDeckLinkMutableVideoFrame* outputFrame = nullptr;
@@ -435,12 +506,33 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
     }
 
     std::memcpy(destination, frame.data, width * height * 4);
-    hr = deckLinkOutput_->DisplayVideoFrameSync(outputFrame);
+    hr = deckLinkOutput_->ScheduleVideoFrame(
+        outputFrame, nextDisplayTime_, scheduleFrameDuration_, scheduleTimeScale_);
     outputFrame->Release();
     if (FAILED(hr)) {
-        outError = "DeckLink synchronous video output failed.";
+        outError = "DeckLink could not schedule the video frame.";
         stats_.lastError = outError;
         return false;
+    }
+
+    if (nextDisplayTime_ > (std::numeric_limits<BMDTimeValue>::max)() - scheduleFrameDuration_) {
+        outError = "DeckLink scheduled playback timeline reached its limit.";
+        stats_.lastError = outError;
+        return false;
+    }
+    nextDisplayTime_ += scheduleFrameDuration_;
+    ++scheduledFrameCount_;
+
+    // Preroll three frames before starting the hardware scheduler. This keeps
+    // the output clock independent of the SRT/decoder worker's per-frame work.
+    if (!scheduledPlaybackStarted_ && scheduledFrameCount_ >= 3) {
+        hr = deckLinkOutput_->StartScheduledPlayback(0, scheduleTimeScale_, 1.0);
+        if (FAILED(hr)) {
+            outError = "DeckLink could not start scheduled video playback.";
+            stats_.lastError = outError;
+            return false;
+        }
+        scheduledPlaybackStarted_ = true;
     }
 
     ++stats_.framesSent;
@@ -457,6 +549,16 @@ void DeckLinkOutput::Close() {
     stats_.active = false;
 #if defined(PLAYLINK_HAS_DECKLINK)
     if (deckLinkOutput_ != nullptr) {
+        if (scheduledPlaybackStarted_) {
+            deckLinkOutput_->StopScheduledPlayback(0, nullptr,
+                scheduleTimeScale_ > 0 ? scheduleTimeScale_ : 1);
+            scheduledPlaybackStarted_ = false;
+        }
+        if (frameCompletionCallback_ != nullptr) {
+            deckLinkOutput_->SetScheduledFrameCompletionCallback(nullptr);
+            frameCompletionCallback_->Release();
+            frameCompletionCallback_ = nullptr;
+        }
         if (videoOutputEnabled_) {
             deckLinkOutput_->DisableVideoOutput();
             videoOutputEnabled_ = false;
@@ -464,11 +566,19 @@ void DeckLinkOutput::Close() {
         }
         deckLinkOutput_->Release();
         deckLinkOutput_ = nullptr;
+    } else if (frameCompletionCallback_ != nullptr) {
+        frameCompletionCallback_->Release();
+        frameCompletionCallback_ = nullptr;
     }
     if (deckLinkDevice_ != nullptr) {
         deckLinkDevice_->Release();
         deckLinkDevice_ = nullptr;
     }
+    scheduledPlaybackStarted_ = false;
+    scheduleFrameDuration_ = 0;
+    scheduleTimeScale_ = 0;
+    nextDisplayTime_ = 0;
+    scheduledFrameCount_ = 0;
     if (comNeedsUninitialize_) {
         CoUninitialize();
         comNeedsUninitialize_ = false;
