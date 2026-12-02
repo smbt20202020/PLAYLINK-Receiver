@@ -287,6 +287,9 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                                 it = startupBuffer.erase(it);
                             }
                         }
+                        if (!isAudioFrame && !frame.pixels.empty()) {
+                            scheduler.Observe(decode::ScheduledMediaKind::Video, frame.ptsSamples);
+                        }
                         expectAudio = false;
                         ready = scheduler.TryStart(monotonicNowNs(), plan);
                         report(ready
@@ -298,7 +301,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
 
                     bool currentVideoBuffered = false;
                     if (!bufferLimitWouldBeExceeded && hasMediaFrame &&
-                        !(expectAudio == false && isAudioFrame && !ready)) {
+                        !(isAudioFrame && !expectAudio)) {
                         startupBufferedBytes += incomingBytes;
                         if (isAudioFrame) {
                             startupBuffer.emplace_back(std::move(audioFrame));
