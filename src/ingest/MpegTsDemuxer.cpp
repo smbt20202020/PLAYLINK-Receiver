@@ -167,11 +167,6 @@ bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::stri
                 outError = "MPEG-TS video packet has an invalid or excessive payload size.";
                 return false;
             }
-            if (!IsUsablePacket(packet_)) {
-                av_packet_unref(packet_);
-                outError = "MPEG-TS audio packet has an invalid or excessive payload size.";
-                return false;
-            }
             outPacket.data.assign(packet_->data, packet_->data + packet_->size);
             outPacket.streamIndex = packet_->stream_index;
             outPacket.width = parameters->width;
@@ -266,6 +261,11 @@ bool MpegTsDemuxer::ReadNextAudioPacket(DemuxedAudioPacket& outPacket, std::stri
         }
 
         if (packet_->stream_index == audioStreamIndex_) {
+            if (!IsUsablePacket(packet_)) {
+                av_packet_unref(packet_);
+                outError = "MPEG-TS audio packet has an invalid or excessive payload size.";
+                return false;
+            }
             const AVStream* stream = formatContext_->streams[audioStreamIndex_];
             const AVCodecParameters* parameters = stream->codecpar;
             outPacket.data.assign(packet_->data, packet_->data + packet_->size);
@@ -288,6 +288,11 @@ bool MpegTsDemuxer::ReadNextAudioPacket(DemuxedAudioPacket& outPacket, std::stri
         }
 
         if (packet_->stream_index == videoStreamIndex_) {
+            if (!IsUsablePacket(packet_)) {
+                av_packet_unref(packet_);
+                outError = "MPEG-TS video packet has an invalid or excessive payload size.";
+                return false;
+            }
             const AVStream* stream = formatContext_->streams[videoStreamIndex_];
             const AVCodecParameters* parameters = stream->codecpar;
             DemuxedVideoPacket video;
