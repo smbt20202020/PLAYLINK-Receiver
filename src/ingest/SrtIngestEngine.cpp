@@ -76,10 +76,18 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
         outError = "SRT Stream ID cannot exceed 512 bytes.";
         return false;
     }
-    if (!config.passphrase.empty() &&
-        (config.pbKeyLen != 16 && config.pbKeyLen != 24 && config.pbKeyLen != 32)) {
-        outError = "SRT encryption key length must be 16, 24, or 32 bytes.";
-        return false;
+    if (!config.passphrase.empty()) {
+        // libsrt accepts passphrases from 10 through 79 characters. Reject
+        // invalid credentials before opening a socket so the UI receives a
+        // deterministic configuration error instead of a transport failure.
+        if (config.passphrase.size() < 10 || config.passphrase.size() > 79) {
+            outError = "SRT passphrase must contain between 10 and 79 characters.";
+            return false;
+        }
+        if (config.pbKeyLen != 16 && config.pbKeyLen != 24 && config.pbKeyLen != 32) {
+            outError = "SRT encryption key length must be 16, 24, or 32 bytes.";
+            return false;
+        }
     }
 
 #if !defined(PLAYLINK_HAS_SRT)
