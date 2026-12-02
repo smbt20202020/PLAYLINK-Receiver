@@ -10,10 +10,31 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <random>
+#include <string>
 #include <thread>
 #include <utility>
 
 namespace playlink::app {
+namespace {
+
+std::string CreateEphemeralAdminToken() {
+    // This token only authorizes the in-memory channel bootstrap. Generate a
+    // fresh, unpredictable value for each worker instead of embedding a
+    // reusable administrator secret in the executable.
+    std::random_device random;
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string token;
+    token.reserve(64);
+    for (int i = 0; i < 32; ++i) {
+        const unsigned int value = random() & 0xffU;
+        token.push_back(hex[(value >> 4U) & 0x0fU]);
+        token.push_back(hex[value & 0x0fU]);
+    }
+    return token;
+}
+
+} // namespace
 
 ReceiverWorker::~ReceiverWorker() {
     Stop();
@@ -80,8 +101,9 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
     try {
         // ChannelManager requires an administrator session to register a
         // channel. This short-lived in-memory bootstrap is never persisted.
-        core::AccessControl access("PLAYLINK-runtime-bootstrap");
-        if (!access.UnlockAdmin("PLAYLINK-runtime-bootstrap")) {
+        const std::string bootstrapToken = CreateEphemeralAdminToken();
+        core::AccessControl access(bootstrapToken);
+        if (!access.UnlockAdmin(bootstrapToken)) {
             report("Could not initialize the local channel manager.");
             running_.store(false);
             return;
