@@ -3,32 +3,50 @@
 ## Product requirements
 - Windows receiver for live SRT streams.
 - FFmpeg decoding for H.264/H.265.
-- NDI and DeckLink outputs selectable independently or simultaneously.
-- FFmpeg runtime installed with the application.
+- NDI and Blackmagic DeckLink outputs selectable independently or simultaneously.
+- FFmpeg runtime staged with the Windows installer.
 - Device drivers are installed by the end user; no device drivers are bundled.
+- End users should receive the approved server configuration without having to invent or manually enter private server credentials.
 
 ## Current code audit
-- CMake options for SRT, FFmpeg, NDI and DeckLink default to OFF.
-- SRT ingest fails closed when native libsrt is unavailable. Listener accept polling is non-blocking; startup validates latency, receive timeout and encryption key length, and cleans up channel/socket state if socket creation fails. These paths compile, but real Caller/Listener interoperability and reconnect behavior still require live-stream tests.
-- FrameDecoder owns a persistent FFmpeg decoder context, converts decoded frames to BGRA, and drains/queues all frames emitted by the codec. The SRT-to-MPEG-TS-to-decoder pipeline is now connected in the native code. The demuxer extracts H.264/H.265 packets, stream dimensions, frame rate, timestamp time base, and codec initialization data; the pipeline passes that metadata to the decoder. This path has compiled in CI but still needs live-stream interoperability and decoded-frame validation.
-- Hardware decoding is not implemented yet; the decoder explicitly reports hardware acceleration as inactive.
-- Unavailable output paths now fail closed instead of claiming successful sends. NDI has a real video-send call when the SDK is compiled; GPU display output and DeckLink frame scheduling are not complete yet.
-- A first native Win32 GUI shell exists in src/app/WindowsMain.cpp. A separate ReceiverWorker now owns the SRT engine and decode pipeline on a dedicated worker thread and exposes status/frame callbacks; the GUI controls are not connected to it yet. Preview rendering and output routing are not wired. The separate src/main.cpp remains a console diagnostics harness and is used only by CI.
-- The GUI is an initial shell only, not a usable receiver yet. Remaining work includes wiring Start/Stop to ReceiverWorker, marshaling callbacks safely to the UI thread, live preview rendering, configuration persistence, and real output selection and status.
+
+### Ingest and decode
+- CMake enables native libsrt and FFmpeg in the Windows CI build. The SRT engine supports Caller and Listener, passphrase/key length and optional Stream ID.
+- Caller mode sets the configured Stream ID before connecting. Listener mode reads the accepted caller's Stream ID and rejects a mismatch when an expected ID is configured. Stream IDs are limited to 512 bytes.
+- Listener accept polling is non-blocking and remains active while waiting for a caller; cancellation is checked by the receiver worker.
+- The MPEG-TS demuxer extracts H.264/H.265 packets, dimensions, frame rate, timestamps and codec initialization data. The pipeline feeds the packets to a persistent FFmpeg decoder and produces BGRA frames.
+- These paths compile in CI. Real-world Caller/Listener interoperability, stream-ID policy, reconnect behavior and decoded-frame quality still require live-stream tests.
+- Hardware decoding is not implemented; the decoder currently uses the FFmpeg software path.
+
+### Windows application
+- The Win32 GUI is connected to ReceiverWorker. Start/Stop run the receiver on a worker thread and status/frame callbacks are marshalled to the UI thread.
+- The application displays a live BGRA preview when decoded frames arrive.
+- The UI currently asks for SRT endpoint details. Approved server configuration delivery and secure persistence are not yet implemented; do not ship production server credentials embedded in the executable.
+- The worker routes decoded frames to NDI when the NDI SDK is present and the NDI option is selected.
+- NDI output uses the NDI video-send API, but CI does not currently compile the optional NDI SDK path. Runtime discovery and hardware/network validation remain outstanding.
+
+### DeckLink and other outputs
+- DeckLink COM discovery and device-name enumeration are implemented when built with the Blackmagic Desktop Video SDK. COM initialization is handled on the thread that owns the interfaces.
+- DeckLink video output is deliberately not enabled: display-mode selection, frame creation/conversion, scheduled playback, callback lifetime management and SDI hardware validation remain incomplete.
+- The DeckLink checkbox remains disabled until actual frame output is implemented.
+- GPU display output and audio output/synchronization are not implemented.
 
 ## Build pipeline audit
-- The Windows workflow builds the native GUI executable and a separate console diagnostics executable. The diagnostics target is run in CI; both executables are uploaded as a development artifact. This artifact is not yet a production receiver.
-- vcpkg binary-package caching is verified: Windows workflow run 46755478351 restored the cache (78 MB; all 10 dependency packages restored) and configured/built the SRT + FFmpeg modules successfully.
-- A successful compile is not acceptance evidence for live video. The acceptance gates below require real transport, demux, decode, output, and hardware tests.
+- The Windows GitHub Actions workflow builds the GUI executable and a separate console diagnostics executable, runs diagnostics, stages FFmpeg/vcpkg runtime DLLs and licence notices, compiles the Inno Setup installer, and uploads a development artifact.
+- Successful runs verified the Windows GUI executable, diagnostics executable and installer artifact. This is build evidence only; the installer has not yet been validated on a clean Windows installation.
+- CI currently builds SRT and FFmpeg. It does not build the optional NDI or DeckLink SDK branches because those SDKs are not supplied to the runner.
+- Visual C++ runtime dependencies, clean-machine installation, uninstall behavior and FFmpeg licence/package compliance still require release validation.
 
 ## Acceptance gates before production
-1. Native SRT build and real Caller/Listener connection tests, including listener state changing to connected only after a caller is accepted.
-2. Connect SRT MPEG-TS packets to an FFmpeg libavformat demuxer, then feed elementary packets to the persistent decoder; validate BGRA frames with test streams.
-3. Real NDI frame/audio transmission with SDK/runtime availability checks.
-4. Real DeckLink mode selection, scheduled video frames and audio output.
-5. UI settings persistence with encrypted secrets and no embedded credentials.
-6. Installer packages FFmpeg runtime according to its licence and never packages device drivers.
-7. Hardware validation on supported Windows systems.
+1. Test SRT Caller and Listener against real senders, including encryption and Stream ID acceptance/rejection.
+2. Test long-running live MPEG-TS reception, H.264/H.265 demux/decode, frame pacing and reconnect behavior.
+3. Build and test NDI with the supported SDK/runtime; verify video output and receiver discovery on the target LAN.
+4. Implement DeckLink display-mode selection, pixel-format conversion, scheduled video frames and callback lifetime management; then compile against the supported Blackmagic SDK and test on physical devices.
+5. Add audio ingest/output and synchronize it with video if required by the broadcast workflow.
+6. Define how approved server settings are provisioned to end users, and implement secure storage for any secrets. Do not hardcode production credentials.
+7. Test the installer on a clean supported Windows machine, including Visual C++ runtime prerequisites and FFmpeg shared-library dependencies.
+8. Validate licensing notices and distribution conditions for FFmpeg, libsrt, NDI and the DeckLink SDK.
+9. Run end-to-end acceptance tests with real SRT sources and the target NDI/DeckLink hardware.
 
 ## Current artifact classification
-The current Windows GUI and diagnostics executables are **development builds only**. The GUI shell does not yet start live reception, decode preview frames, or route SDI/NDI output. Do not represent this artifact as a production receiver or use it for live broadcast.
+The current Windows artifact is a **development build**, not a production receiver. It has a working SRT/decode/preview path in code and a Windows installer generated by CI, but the installer has not been validated on a clean machine; NDI requires an SDK-enabled build; DeckLink SDI scheduling and audio output are not complete. Do not use it for live broadcast until the relevant acceptance gates pass.
