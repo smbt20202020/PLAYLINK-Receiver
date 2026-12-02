@@ -33,6 +33,9 @@ std::string BstrToUtf8(BSTR value) {
 }
 class DeckLinkFrameCompletionCallback final : public IDeckLinkVideoOutputCallback {
 public:
+    explicit DeckLinkFrameCompletionCallback(std::function<void()> onFrameCompleted)
+        : onFrameCompleted_(std::move(onFrameCompleted)) {}
+
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, LPVOID* object) override {
         if (object == nullptr) return E_POINTER;
         *object = nullptr;
@@ -58,7 +61,9 @@ public:
     HRESULT STDMETHODCALLTYPE ScheduledFrameCompleted(
         IDeckLinkVideoFrame* completedFrame,
         BMDOutputFrameCompletionResult /*result*/) override {
+        // The scheduled frame remains owned until this completion callback.
         if (completedFrame != nullptr) completedFrame->Release();
+        if (onFrameCompleted_) onFrameCompleted_();
         return S_OK;
     }
 
@@ -68,6 +73,7 @@ public:
 
 private:
     std::atomic<ULONG> references_{1};
+    std::function<void()> onFrameCompleted_;
 };
 } // namespace
 #endif
@@ -375,6 +381,50 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
 #endif
 }
 
+void DeckLinkOutput::PumpScheduledFrames() {
+#if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
+    std::lock_guard<std::mutex> lock(scheduleMutex_);
+    if (deckLinkOutput_ == nullptr || !videoOutputEnabled_) return;
+
+    unsigned int bufferedFrames = 0;
+    if (FAILED(deckLinkOutput_->GetBufferedVideoFrameCount(&bufferedFrames))) return;
+
+    while (bufferedFrames < 3 && !pendingFrames_.empty()) {
+        IDeckLinkMutableVideoFrame* nextFrame = pendingFrames_.front();
+        pendingFrames_.pop_front();
+        const HRESULT hr = deckLinkOutput_->ScheduleVideoFrame(
+            nextFrame, nextDisplayTime_, scheduleFrameDuration_, scheduleTimeScale_);
+        if (FAILED(hr)) {
+            nextFrame->Release();
+            stats_.lastError = "DeckLink could not schedule a queued video frame.";
+            continue;
+        }
+
+        // Do not release a successfully scheduled frame here. DeckLink returns
+        // it to ScheduledFrameCompleted, where its reference is released.
+        if (nextDisplayTime_ > (std::numeric_limits<BMDTimeValue>::max)() - scheduleFrameDuration_) {
+            stats_.lastError = "DeckLink scheduled playback timeline reached its limit.";
+            break;
+        }
+        nextDisplayTime_ += scheduleFrameDuration_;
+        ++scheduledFrameCount_;
+        ++stats_.framesSent;
+        ++bufferedFrames;
+    }
+
+    if (!scheduledPlaybackStarted_ && scheduledFrameCount_ >= 3) {
+        const HRESULT startResult =
+            deckLinkOutput_->StartScheduledPlayback(0, scheduleTimeScale_, 1.0);
+        if (SUCCEEDED(startResult)) {
+            scheduledPlaybackStarted_ = true;
+            stats_.lastError.clear();
+        } else {
+            stats_.lastError = "DeckLink could not start scheduled video playback.";
+        }
+    }
+#endif
+}
+
 bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
     outError.clear();
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
@@ -445,9 +495,6 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
         }
         modeIterator->Release();
 
-        // Do not silently run the source at a materially different cadence.
-        // A 0.1% tolerance accepts common rational-rate representations while
-        // rejecting a 25 fps source on a 30 fps output mode, for example.
         if (selected == nullptr || bestRelativeRateError > 0.001L) {
             if (selected != nullptr) selected->Release();
             outError = "No DeckLink output mode matches the incoming dimensions and frame rate.";
@@ -470,7 +517,8 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
         }
         videoOutputEnabled_ = true;
 
-        frameCompletionCallback_ = new (std::nothrow) DeckLinkFrameCompletionCallback();
+        frameCompletionCallback_ = new (std::nothrow) DeckLinkFrameCompletionCallback(
+            [this]() { PumpScheduledFrames(); });
         if (frameCompletionCallback_ == nullptr) {
             outError = "Could not allocate the DeckLink frame completion callback.";
             stats_.lastError = outError;
@@ -507,37 +555,20 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
     }
 
     std::memcpy(destination, frame.data, width * height * 4);
-    hr = deckLinkOutput_->ScheduleVideoFrame(
-        outputFrame, nextDisplayTime_, scheduleFrameDuration_, scheduleTimeScale_);
-    outputFrame->Release();
-    if (FAILED(hr)) {
-        outError = "DeckLink could not schedule the video frame.";
-        stats_.lastError = outError;
-        return false;
-    }
-
-    if (nextDisplayTime_ > (std::numeric_limits<BMDTimeValue>::max)() - scheduleFrameDuration_) {
-        outError = "DeckLink scheduled playback timeline reached its limit.";
-        stats_.lastError = outError;
-        return false;
-    }
-    nextDisplayTime_ += scheduleFrameDuration_;
-    ++scheduledFrameCount_;
-
-    // Preroll three frames before starting the hardware scheduler. This keeps
-    // the output clock independent of the SRT/decoder worker's per-frame work.
-    if (!scheduledPlaybackStarted_ && scheduledFrameCount_ >= 3) {
-        hr = deckLinkOutput_->StartScheduledPlayback(0, scheduleTimeScale_, 1.0);
-        if (FAILED(hr)) {
-            outError = "DeckLink could not start scheduled video playback.";
-            stats_.lastError = outError;
-            return false;
+    {
+        std::lock_guard<std::mutex> lock(scheduleMutex_);
+        // Bound latency if the input outruns the hardware scheduler.
+        while (pendingFrames_.size() >= 8) {
+            pendingFrames_.front()->Release();
+            pendingFrames_.pop_front();
         }
-        scheduledPlaybackStarted_ = true;
+        pendingFrames_.push_back(outputFrame);
     }
-
-    ++stats_.framesSent;
-    stats_.lastError.clear();
+    PumpScheduledFrames();
+    if (!stats_.lastError.empty()) {
+        outError = stats_.lastError;
+        return false;
+    }
     return true;
 #else
     outError = "DeckLink SDK support is not included in this build.";
@@ -574,6 +605,13 @@ void DeckLinkOutput::Close() {
     if (deckLinkDevice_ != nullptr) {
         deckLinkDevice_->Release();
         deckLinkDevice_ = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(scheduleMutex_);
+        while (!pendingFrames_.empty()) {
+            pendingFrames_.front()->Release();
+            pendingFrames_.pop_front();
+        }
     }
     scheduledPlaybackStarted_ = false;
     scheduleFrameDuration_ = 0;
