@@ -1,4 +1,5 @@
 #include "pipeline/VideoIngestPipeline.hpp"
+#include "decode/MediaPresentationScheduler.hpp"
 
 #include <zlib.h>
 
@@ -173,9 +174,35 @@ int main() {
     int64_t firstAudioPts = 0;
     if (!RunPass(pipeline, source, 4, 8, firstVideoPts, firstAudioPts)) return 2;
 
+    // Feed timestamps produced by the real MPEG-TS demuxer and FFmpeg
+    // decoders into the same A/V presentation clock used by the receiver.
+    playlink::decode::MediaPresentationScheduler scheduler(true, true, 250000000);
+    playlink::decode::MediaSchedulePlan plan;
+    if (!scheduler.Observe(playlink::decode::ScheduledMediaKind::Video, firstVideoPts) ||
+        !scheduler.Observe(playlink::decode::ScheduledMediaKind::Audio, firstAudioPts) ||
+        !scheduler.TryStart(1000000000, plan)) {
+        std::cerr << "The presentation scheduler rejected decoded A/V timestamps.\\n";
+        return 4;
+    }
+    const int64_t expectedAnchor = (std::min)(firstVideoPts, firstAudioPts);
+    if (plan.mediaAnchorSamples != expectedAnchor ||
+        plan.monotonicAnchorNs != 1250000000) {
+        std::cerr << "The presentation scheduler produced an invalid A/V anchor.\\n";
+        return 5;
+    }
+    int64_t videoDeadline = 0;
+    int64_t audioDeadline = 0;
+    if (!scheduler.DeadlineFor(firstVideoPts, videoDeadline) ||
+        !scheduler.DeadlineFor(firstAudioPts, audioDeadline) ||
+        videoDeadline < plan.monotonicAnchorNs ||
+        audioDeadline < plan.monotonicAnchorNs) {
+        std::cerr << "The presentation scheduler produced an invalid decoded-frame deadline.\\n";
+        return 6;
+    }
+
     // Reopening the same pipeline models demuxer/decoder reset after reconnect.
     if (!RunPass(pipeline, source, 20, 80, firstVideoPts, firstAudioPts)) return 3;
 
-    std::cout << "A/V MPEG-TS demux, decode, timestamp, and reopen integration tests passed.\n";
+    std::cout << "A/V MPEG-TS demux, decode, timestamp, presentation-clock, and reopen integration tests passed.\n";
     return 0;
 }
