@@ -4,6 +4,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #if defined(PLAYLINK_HAS_FFMPEG)
@@ -48,6 +49,8 @@ struct DemuxedAudioPacket {
     std::vector<uint8_t> codecExtradata;
 };
 
+using DemuxedPacket = std::variant<DemuxedVideoPacket, DemuxedAudioPacket>;
+
 class MpegTsDemuxer {
 public:
     MpegTsDemuxer() = default;
@@ -57,6 +60,9 @@ public:
 
     bool Open(TransportReadCallback reader, std::string& outError,
               CancelCallback cancelCallback = {});
+    // Reads exactly one recognized audio/video packet from the shared demuxer.
+    // Call from one worker thread only; this preserves transport packet order.
+    bool ReadNextPacket(DemuxedPacket& outPacket, std::string& outError);
     bool ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::string& outError);
     bool ReadNextAudioPacket(DemuxedAudioPacket& outPacket, std::string& outError);
     void Close();
