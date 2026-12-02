@@ -7,6 +7,7 @@
 #include "pipeline/VideoIngestPipeline.hpp"
 #include "output/OutputDevices.hpp"
 #include "decode/MediaPresentationScheduler.hpp"
+#include "decode/MediaStartupPolicy.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -244,8 +245,12 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     }
                     decode::MediaSchedulePlan plan;
                     bool ready = scheduler.TryStart(monotonicNowNs(), plan);
-                    if (!ready && expectAudio &&
-                        std::chrono::steady_clock::now() - startupStartedAt >= kAudioStartupTimeout) {
+                    if (!ready && playlink::decode::ShouldFallbackToVideoOnly(
+                            expectAudio,
+                            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                std::chrono::steady_clock::now() - startupStartedAt).count(),
+                            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                kAudioStartupTimeout).count())) {
                         // Degraded-start policy: after two seconds without a valid
                         // audio timestamp, start video-only and discard audio for
                         // this connection. Reconnect retries full A/V startup.
@@ -262,7 +267,8 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                             ? "Audio timestamp did not arrive within 2 seconds; starting video-only for this connection."
                             : "Audio startup timed out; waiting for a valid video timestamp.");
                     }
-                    if (!ready && startupBuffer.size() >= kMaxStartupBufferedFrames) {
+                    if (!ready && playlink::decode::StartupBufferLimitReached(
+                                     startupBuffer.size(), kMaxStartupBufferedFrames)) {
                         error = "A/V startup buffer reached its safety limit before a valid presentation clock was available.";
                         report(error);
                         break;
