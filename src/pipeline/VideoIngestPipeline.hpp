@@ -1,6 +1,7 @@
 #pragma once
 
 #include "decode/FrameDecoder.hpp"
+#include "decode/AudioDecoder.hpp"
 #include "ingest/MpegTsDemuxer.hpp"
 #include "ingest/SrtIngestEngine.hpp"
 
@@ -23,6 +24,7 @@ public:
     bool Open(const std::string& channelId, std::string& outError,
               std::function<bool()> cancelCallback = {});
     bool ReadFrame(decode::DecodedFrame& outFrame, std::string& outError);
+    bool ReadAudioFrame(decode::DecodedAudioFrame& outFrame, std::string& outError);
     void Close();
     bool IsOpen() const { return opened_; }
 
@@ -30,6 +32,7 @@ private:
     ingest::SrtIngestEngine& ingestEngine_;
     ingest::MpegTsDemuxer demuxer_;
     decode::FrameDecoder decoder_;
+    decode::AudioDecoder audioDecoder_;
     std::string channelId_;
     std::optional<ingest::DemuxedVideoPacket> pendingPacket_;
     bool opened_ = false;
