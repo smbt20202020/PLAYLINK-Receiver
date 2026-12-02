@@ -62,6 +62,18 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
     const auto report = [this](const std::string& message) {
         if (statusCallback_) statusCallback_(message);
     };
+    // Always publish a final status after running_ becomes false. The UI uses
+    // this notification to re-enable Start after both normal and error exits.
+    struct CompletionNotifier {
+        std::atomic<bool>& running;
+        std::function<void()> notify;
+        ~CompletionNotifier() {
+            running.store(false);
+            if (notify) notify();
+        }
+    } completion{running_, [this]() {
+        if (statusCallback_) statusCallback_("Receiver worker stopped.");
+    }};
 
     try {
         // ChannelManager requires an administrator session to register a
