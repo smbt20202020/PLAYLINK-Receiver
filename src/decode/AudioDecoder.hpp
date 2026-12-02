@@ -6,6 +6,7 @@
 #include <vector>
 
 #if defined(PLAYLINK_HAS_FFMPEG)
+#include <libavutil/channel_layout.h>
 struct AVCodecContext;
 struct AVFrame;
 struct SwrContext;
@@ -60,6 +61,9 @@ private:
     AVCodecContext* codecContext_ = nullptr;
     AVFrame* frame_ = nullptr;
     SwrContext* resampler_ = nullptr;
+    AVChannelLayout resamplerInputLayout_{};
+    int resamplerInputRate_ = 0;
+    int resamplerInputFormat_ = -1;
 #endif
 };
 
