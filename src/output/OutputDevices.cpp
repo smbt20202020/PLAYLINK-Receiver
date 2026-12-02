@@ -1,6 +1,7 @@
 #include "output/OutputDevices.hpp"
 
 #include <cstring>
+#include <functional>
 #include <cmath>
 #include <vector>
 #include <string>
@@ -613,17 +614,21 @@ void DeckLinkOutput::Close() {
 #endif
 #if defined(PLAYLINK_HAS_DECKLINK)
     if (deckLinkOutput_ != nullptr) {
-        if (scheduledPlaybackStarted_) {
-            deckLinkOutput_->StopScheduledPlayback(0, nullptr,
-                scheduleTimeScale_ > 0 ? scheduleTimeScale_ : 1);
-            scheduledPlaybackStarted_ = false;
-        }
+        // Stop accepting callback work first, then wait for any in-flight
+        // scheduler pump to finish before stopping playback or releasing
+        // DeckLink interfaces. This prevents ScheduleVideoFrame racing with
+        // StopScheduledPlayback during shutdown.
         if (frameCompletionCallback_ != nullptr) {
             deckLinkOutput_->SetScheduledFrameCompletionCallback(nullptr);
             auto* callback = static_cast<DeckLinkFrameCompletionCallback*>(frameCompletionCallback_);
             callback->StopAndWait();
             frameCompletionCallback_->Release();
             frameCompletionCallback_ = nullptr;
+        }
+        if (scheduledPlaybackStarted_) {
+            deckLinkOutput_->StopScheduledPlayback(0, nullptr,
+                scheduleTimeScale_ > 0 ? scheduleTimeScale_ : 1);
+            scheduledPlaybackStarted_ = false;
         }
         std::lock_guard<std::mutex> scheduleLock(scheduleMutex_);
         while (!pendingFrames_.empty()) {
