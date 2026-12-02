@@ -1,4 +1,5 @@
 #include "decode/FrameDecoder.hpp"
+#include "decode/VideoFrameValidation.hpp"
 
 #include <cerrno>
 #include <cstring>
@@ -146,8 +147,8 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             const int height = frame_->height;
             // Validate untrusted stream dimensions before calculating BGRA
             // strides or allocating a potentially enormous preview buffer.
-            if (width <= 0 || height <= 0 ||
-                width > (std::numeric_limits<int>::max)() / 4 ||
+            std::size_t expectedBytes = 0;
+            if (!GetBgraFrameSize(width, height, expectedBytes) ||
                 av_image_check_size(static_cast<unsigned int>(width),
                                     static_cast<unsigned int>(height), 0, nullptr) < 0) {
                 outError = "FFmpeg returned decoded frame dimensions outside the supported image limits.";
@@ -156,8 +157,8 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
                 return false;
             }
             const int required = av_image_get_buffer_size(AV_PIX_FMT_BGRA, width, height, 1);
-            if (required <= 0) {
-                outError = "FFmpeg could not calculate a valid BGRA frame buffer size.";
+            if (required <= 0 || static_cast<std::size_t>(required) != expectedBytes) {
+                outError = "FFmpeg could not calculate a safe BGRA frame buffer size.";
                 stats_.lastError = outError;
                 av_frame_unref(frame_);
                 return false;
