@@ -66,6 +66,9 @@ int main() {
     invalid = MakeFrame(2, (std::numeric_limits<int64_t>::min)(), 1.0F);
     assert(!queue.Push(invalid));
 
+    invalid = MakeFrame(2, (std::numeric_limits<int64_t>::max)() - 1, 1.0F);
+    assert(!queue.Push(invalid));
+
     assert(queue.Push(MakeFrame(2, 3000, 2.0F)));
     queue.Clear();
     stats = queue.GetStats();
