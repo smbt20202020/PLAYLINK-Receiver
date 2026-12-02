@@ -187,7 +187,8 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.sampleRate = 48000;
             decoded.channels = 2;
             decoded.sampleCount = converted;
-            const int64_t framePts = frame_->best_effort_timestamp;
+            int64_t framePts = frame_->best_effort_timestamp;
+            if (framePts == AV_NOPTS_VALUE) framePts = frame_->pts;
             decoded.ptsSamples = framePts == AV_NOPTS_VALUE
                 ? 0 : av_rescale_q(framePts, codecContext_->pkt_timebase, AVRational{1, 48000});
             if (converted > 0) {
