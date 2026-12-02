@@ -248,6 +248,14 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
     stats_.sdkCompiled = IsSdkCompiled();
 
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
+    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) {
+        outError = "Could not initialize COM on the DeckLink output thread.";
+        stats_.lastError = outError;
+        return false;
+    }
+    comNeedsUninitialize_ = comResult == S_OK || comResult == S_FALSE;
+
     IDeckLinkIterator* iterator = nullptr;
     HRESULT hr = CoCreateInstance(CLSID_CDeckLinkIterator,
                                   nullptr,
@@ -315,6 +323,10 @@ void DeckLinkOutput::Close() {
     if (deckLinkDevice_ != nullptr) {
         deckLinkDevice_->Release();
         deckLinkDevice_ = nullptr;
+    }
+    if (comNeedsUninitialize_) {
+        CoUninitialize();
+        comNeedsUninitialize_ = false;
     }
 #else
     deviceInstance_ = nullptr;
