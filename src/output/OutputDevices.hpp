@@ -29,7 +29,9 @@ private:
     OutputStats stats_;
 };
 
-class NdiOutput final : public IOutputDevice {\npublic:\n    ~NdiOutput() override;
+class NdiOutput final : public IOutputDevice {
+public:
+    ~NdiOutput() override;
     OutputKind Kind() const override { return OutputKind::Ndi; }
     bool Open(const std::string& targetId, std::string& outError) override;
     bool SendFrame(const VideoFrameView& frame, std::string& outError) override;
@@ -47,7 +49,9 @@ private:
 #endif
 };
 
-class DeckLinkOutput final : public IOutputDevice {\npublic:\n    ~DeckLinkOutput() override;
+class DeckLinkOutput final : public IOutputDevice {
+public:
+    ~DeckLinkOutput() override;
     static bool EnumerateDevices(std::vector<std::string>& devices, std::string& outError);
     OutputKind Kind() const override { return OutputKind::DeckLink; }
     bool Open(const std::string& targetId, std::string& outError) override;
