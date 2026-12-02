@@ -272,10 +272,24 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
 
     if (!activeConfig_.passphrase.empty()) {
         const int keyLen = activeConfig_.pbKeyLen;
-        srt_setsockopt(sock, 0, SRTO_PBKEYLEN, &keyLen, sizeof(keyLen));
-        srt_setsockopt(sock, 0, SRTO_PASSPHRASE,
-                       activeConfig_.passphrase.c_str(),
-                       static_cast<int>(activeConfig_.passphrase.size()));
+        if (srt_setsockopt(sock, 0, SRTO_PBKEYLEN, &keyLen, sizeof(keyLen)) == SRT_ERROR ||
+            srt_setsockopt(sock, 0, SRTO_PASSPHRASE,
+                           activeConfig_.passphrase.c_str(),
+                           static_cast<int>(activeConfig_.passphrase.size())) == SRT_ERROR) {
+            outError = std::string("Could not configure SRT encryption: ") + srt_getlasterror_str();
+            srt_close(sock);
+            freeaddrinfo(res);
+            return false;
+        }
+    }
+
+    if (!activeConfig_.streamId.empty() &&
+        srt_setsockopt(sock, 0, SRTO_STREAMID, activeConfig_.streamId.c_str(),
+                       static_cast<int>(activeConfig_.streamId.size())) == SRT_ERROR) {
+        outError = std::string("Could not configure SRT Stream ID: ") + srt_getlasterror_str();
+        srt_close(sock);
+        freeaddrinfo(res);
+        return false;
     }
 
     int statusCode = SRT_ERROR;
