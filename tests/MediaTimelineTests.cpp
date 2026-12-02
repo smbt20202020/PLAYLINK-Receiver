@@ -47,6 +47,16 @@ int main() {
     if (timeline.ToDeadline((std::numeric_limits<int64_t>::max)(),
                             (std::numeric_limits<int64_t>::max)(), deadline)) return 19;
 
+    // A one-sample delta must not overflow a monotonic anchor near INT64_MAX.
+    timeline.Reset();
+    if (!timeline.SetAnchor(0, (std::numeric_limits<int64_t>::max)() - 10000)) return 20;
+    if (timeline.ToDeadline(1, 0, deadline)) return 21;
+
+    // The corresponding negative boundary must be rejected as well.
+    timeline.Reset();
+    if (!timeline.SetAnchor(0, (std::numeric_limits<int64_t>::min)() + 10000)) return 22;
+    if (timeline.ToDeadline(-1, 0, deadline)) return 23;
+
     std::cout << "Media timeline tests passed.\n";
     return 0;
 }

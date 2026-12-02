@@ -52,13 +52,25 @@ public:
             sampleDelta * 1000000000.0L /
                 static_cast<long double>(kSamplesPerSecond);
 
-        if (!std::isfinite(candidate) ||
-            candidate < static_cast<long double>((std::numeric_limits<int64_t>::min)()) ||
-            candidate > static_cast<long double>((std::numeric_limits<int64_t>::max)())) {
+        // Use the exclusive +2^63 boundary. On MSVC, long double has the
+        // same precision as double, so INT64_MAX rounds up to +2^63 when
+        // converted to floating point. Comparing against a converted
+        // INT64_MAX would therefore permit an out-of-range integer cast.
+        const long double minValue =
+            static_cast<long double>((std::numeric_limits<int64_t>::min)());
+        const long double maxExclusive = -minValue;
+        if (!std::isfinite(candidate) || candidate < minValue ||
+            candidate >= maxExclusive) {
             return false;
         }
 
-        deadlineNs = static_cast<int64_t>(std::round(candidate));
+        const long double rounded = std::round(candidate);
+        if (!std::isfinite(rounded) || rounded < minValue ||
+            rounded >= maxExclusive) {
+            return false;
+        }
+
+        deadlineNs = static_cast<int64_t>(rounded);
         return true;
     }
 
