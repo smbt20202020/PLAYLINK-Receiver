@@ -67,6 +67,18 @@ int main() {
         "SRT latency and receive timeout must not be negative, and connect timeout must be positive.") && passed;
 
     config = valid;
+    config.reconnect.baseDelayMs = -1;
+    passed = ExpectInvalid("negative reconnect base delay", config,
+        "Reconnect delays and attempt limit cannot be negative.") && passed;
+    config = valid;
+    config.reconnect.maxDelayMs = -1;
+    passed = ExpectInvalid("negative reconnect maximum delay", config,
+        "Reconnect delays and attempt limit cannot be negative.") && passed;
+    config = valid;
+    config.reconnect.maxAttempts = -1;
+    passed = ExpectInvalid("negative reconnect attempt limit", config,
+        "Reconnect delays and attempt limit cannot be negative.") && passed;
+    config = valid;
     config.streamId.assign(513, 'x');
     passed = ExpectInvalid("oversized stream ID", config,
         "SRT Stream ID cannot exceed 512 bytes.") && passed;
