@@ -22,6 +22,7 @@ struct SrtIngestConfig {
     int recvTimeoutMs = 500;
     int pbKeyLen = 16; // 0, 16, 24, 32
     std::string passphrase;
+    std::string streamId;
     ReconnectPolicy reconnect;
 };
 
