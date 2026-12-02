@@ -7,7 +7,9 @@
 #include <utility>
 #include <limits>
 #include <atomic>
+#include <condition_variable>
 #include <new>
+#include <mutex>
 
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
 #include <windows.h>
@@ -61,9 +63,24 @@ public:
     HRESULT STDMETHODCALLTYPE ScheduledFrameCompleted(
         IDeckLinkVideoFrame* completedFrame,
         BMDOutputFrameCompletionResult /*result*/) override {
+        bool invokeCallback = false;
+        {
+            std::lock_guard<std::mutex> lock(callbackMutex_);
+            if (!stopping_) {
+                ++callbacksInFlight_;
+                invokeCallback = true;
+            }
+        }
+
         // The scheduled frame remains owned until this completion callback.
         if (completedFrame != nullptr) completedFrame->Release();
-        if (onFrameCompleted_) onFrameCompleted_();
+        if (invokeCallback && onFrameCompleted_) onFrameCompleted_();
+
+        if (invokeCallback) {
+            std::lock_guard<std::mutex> lock(callbackMutex_);
+            --callbacksInFlight_;
+            callbackCondition_.notify_all();
+        }
         return S_OK;
     }
 
@@ -71,9 +88,19 @@ public:
         return S_OK;
     }
 
+    void StopAndWait() {
+        std::unique_lock<std::mutex> lock(callbackMutex_);
+        stopping_ = true;
+        callbackCondition_.wait(lock, [this]() { return callbacksInFlight_ == 0; });
+    }
+
 private:
     std::atomic<ULONG> references_{1};
     std::function<void()> onFrameCompleted_;
+    std::mutex callbackMutex_;
+    std::condition_variable callbackCondition_;
+    unsigned int callbacksInFlight_ = 0;
+    bool stopping_ = false;
 };
 } // namespace
 #endif
@@ -593,6 +620,8 @@ void DeckLinkOutput::Close() {
         }
         if (frameCompletionCallback_ != nullptr) {
             deckLinkOutput_->SetScheduledFrameCompletionCallback(nullptr);
+            auto* callback = static_cast<DeckLinkFrameCompletionCallback*>(frameCompletionCallback_);
+            callback->StopAndWait();
             frameCompletionCallback_->Release();
             frameCompletionCallback_ = nullptr;
         }
