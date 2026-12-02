@@ -67,6 +67,7 @@ public:
     bool ReadNextAudioPacket(DemuxedAudioPacket& outPacket, std::string& outError);
     void Close();
     bool IsOpen() const { return opened_; }
+    bool HasAudioTrack() const { return audioStreamIndex_ >= 0; }
 
 private:
 #if defined(PLAYLINK_HAS_FFMPEG)

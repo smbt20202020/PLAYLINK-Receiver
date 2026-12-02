@@ -32,6 +32,7 @@ public:
     bool ReadAudioFrame(decode::DecodedAudioFrame& outFrame, std::string& outError);
     void Close();
     bool IsOpen() const { return opened_; }
+    bool HasAudioTrack() const { return demuxer_.HasAudioTrack(); }
 
 private:
     ingest::SrtIngestEngine& ingestEngine_;

@@ -6,11 +6,14 @@
 #include "ingest/SrtIngestEngine.hpp"
 #include "pipeline/VideoIngestPipeline.hpp"
 #include "output/OutputDevices.hpp"
+#include "decode/MediaPresentationScheduler.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <exception>
 #include <random>
+#include <deque>
+#include <variant>
 #include <string>
 #include <thread>
 #include <utility>
@@ -179,42 +182,106 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                 report("DeckLink SDI output unavailable: " + sdiError);
             }
         }
+        constexpr int64_t kStartupLeadNs = 250000000;
+        constexpr auto kAudioStartupTimeout = std::chrono::seconds(2);
+        constexpr std::size_t kMaxStartupBufferedFrames = 256;
+        bool expectAudio = pipeline.HasAudioTrack();
+        decode::MediaPresentationScheduler scheduler(true, expectAudio, kStartupLeadNs);
+        bool startupPending = true;
+        auto startupStartedAt = std::chrono::steady_clock::now();
+        using PendingMedia = std::variant<decode::DecodedFrame, decode::DecodedAudioFrame>;
+        std::deque<PendingMedia> startupBuffer;
+
+        const auto monotonicNowNs = []() -> int64_t {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
+        const auto presentVideoFrame = [&](const decode::DecodedFrame& frame) {
+            if (frame.pixels.empty()) return;
+            if (frameCallbackActive) {
+                try { frameCallback_(frame); }
+                catch (...) {
+                    frameCallbackActive = false;
+                    report("Preview callback failed; reception will continue without UI frame updates.");
+                }
+            }
+            if (ndiActive) {
+                std::string ndiError;
+                if (!ndiOutput.SendFrame(frame.AsView(), ndiError)) {
+                    report("NDI output stopped: " + ndiError);
+                    ndiOutput.Close(); ndiActive = false;
+                }
+            }
+            if (sdiActive) {
+                std::string sdiError;
+                if (!deckLinkOutput.SendFrame(frame.AsView(), sdiError)) {
+                    report("DeckLink SDI output stopped: " + sdiError);
+                    deckLinkOutput.Close(); sdiActive = false;
+                }
+            }
+        };
+        const auto waitForVideoDeadline = [&](int64_t ptsSamples) -> bool {
+            int64_t deadlineNs = 0;
+            if (!scheduler.DeadlineFor(ptsSamples, deadlineNs)) return false;
+            const auto deadline = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadlineNs));
+            if (deadline > std::chrono::steady_clock::now()) std::this_thread::sleep_until(deadline);
+            return true;
+        };
+
         while (!stopRequested_.load()) {
             decode::DecodedFrame frame;
             decode::DecodedAudioFrame audioFrame;
             bool isAudioFrame = false;
             error.clear();
             if (pipeline.ReadNextMediaFrame(frame, audioFrame, isAudioFrame, error)) {
-                // Consume and decode audio in the same ordered demux loop as video.
-                // Audio output-device scheduling is a separate follow-up; never let
-                // unconsumed audio packets accumulate in the demuxer's bounded queue.
-                if (isAudioFrame) continue;
-                if (!frame.pixels.empty()) {
-                    if (frameCallbackActive) {
-                        try {
-                            frameCallback_(frame);
-                        } catch (...) {
-                            frameCallbackActive = false;
-                            report("Preview callback failed; reception will continue without UI frame updates.");
+                if (startupPending) {
+                    if (isAudioFrame) {
+                        scheduler.Observe(decode::ScheduledMediaKind::Audio, audioFrame.ptsSamples);
+                        startupBuffer.emplace_back(std::move(audioFrame));
+                    } else if (!frame.pixels.empty()) {
+                        scheduler.Observe(decode::ScheduledMediaKind::Video, frame.ptsSamples);
+                        startupBuffer.emplace_back(std::move(frame));
+                    }
+                    decode::MediaSchedulePlan plan;
+                    bool ready = scheduler.TryStart(monotonicNowNs(), plan);
+                    if (!ready && expectAudio &&
+                        std::chrono::steady_clock::now() - startupStartedAt >= kAudioStartupTimeout) {
+                        // Degraded-start policy: after two seconds without a valid
+                        // audio timestamp, start video-only and discard audio for
+                        // this connection. Reconnect retries full A/V startup.
+                        scheduler = decode::MediaPresentationScheduler(true, false, kStartupLeadNs);
+                        for (auto it = startupBuffer.begin(); it != startupBuffer.end();) {
+                            if (auto* bufferedVideo = std::get_if<decode::DecodedFrame>(&*it)) {
+                                scheduler.Observe(decode::ScheduledMediaKind::Video, bufferedVideo->ptsSamples);
+                                ++it;
+                            } else it = startupBuffer.erase(it);
+                        }
+                        expectAudio = false;
+                        ready = scheduler.TryStart(monotonicNowNs(), plan);
+                        report(ready
+                            ? "Audio timestamp did not arrive within 2 seconds; starting video-only for this connection."
+                            : "Audio startup timed out; waiting for a valid video timestamp.");
+                    }
+                    if (!ready && startupBuffer.size() >= kMaxStartupBufferedFrames) {
+                        error = "A/V startup buffer reached its safety limit before a valid presentation clock was available.";
+                        break;
+                    }
+                    if (!ready) continue;
+                    startupPending = false;
+                    report(expectAudio ? "Shared audio/video presentation clock established."
+                                       : "Video presentation clock established.");
+                    for (const auto& pending : startupBuffer) {
+                        if (const auto* bufferedVideo = std::get_if<decode::DecodedFrame>(&pending)) {
+                            if (waitForVideoDeadline(bufferedVideo->ptsSamples)) presentVideoFrame(*bufferedVideo);
                         }
                     }
-                    if (ndiActive) {
-                        std::string ndiError;
-                        if (!ndiOutput.SendFrame(frame.AsView(), ndiError)) {
-                            report("NDI output stopped: " + ndiError);
-                            ndiOutput.Close();
-                            ndiActive = false;
-                        }
-                    }
-                    if (sdiActive) {
-                        std::string sdiError;
-                        if (!deckLinkOutput.SendFrame(frame.AsView(), sdiError)) {
-                            report("DeckLink SDI output stopped: " + sdiError);
-                            deckLinkOutput.Close();
-                            sdiActive = false;
-                        }
-                    }
+                    startupBuffer.clear();
+                    continue;
                 }
+                // Audio is decoded and consumed in order; audio-device output
+                // is intentionally outside this phase.
+                if (isAudioFrame) continue;
+                if (waitForVideoDeadline(frame.ptsSamples)) presentVideoFrame(frame);
                 continue;
             }
             if (stopRequested_.load()) break;
@@ -280,7 +347,12 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                 report(pipelineError);
                 continue;
             }
-            report("Video stream restored; decoding is active.");
+            expectAudio = pipeline.HasAudioTrack();
+            scheduler = decode::MediaPresentationScheduler(true, expectAudio, kStartupLeadNs);
+            startupPending = true;
+            startupStartedAt = std::chrono::steady_clock::now();
+            startupBuffer.clear();
+            report("Video stream restored; rebuilding the shared A/V presentation clock.");
         }
 
         ndiOutput.Close();
