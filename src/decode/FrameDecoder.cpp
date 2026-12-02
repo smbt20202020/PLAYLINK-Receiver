@@ -238,7 +238,11 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
     }
 
     ++stats_.packetsConsumed;
-    if (!drainFrames(pts)) {
+    if (pts != AV_NOPTS_VALUE) {
+        lastAcceptedPacketPts_ = pts;
+        hasAcceptedPacketPts_ = true;
+    }
+    if (!drainFrames()) {
         return false;
     }
 
