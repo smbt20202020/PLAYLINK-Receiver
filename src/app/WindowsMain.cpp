@@ -21,6 +21,7 @@ namespace {
 
 constexpr int ID_SERVER = 1001;
 constexpr int ID_PORT = 1002;
+constexpr int ID_STREAM_ID = 1003;
 constexpr int ID_SECRET = 1004;
 constexpr int ID_ROLE = 1005;
 constexpr int ID_NDI = 1006;
@@ -118,6 +119,7 @@ void StartWorker(HWND hwnd) {
     config.channelId = "playlink-live";
     config.host = ReadText(hwnd, ID_SERVER);
     config.passphrase = ReadText(hwnd, ID_SECRET);
+    config.streamId = ReadText(hwnd, ID_STREAM_ID);
     const int roleIndex = static_cast<int>(SendMessageW(
         GetDlgItem(hwnd, ID_ROLE), CB_GETCURSEL, 0, 0));
     config.role = roleIndex == 1
@@ -238,7 +240,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         AddControl(hwnd, L"EDIT", L"9000", WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL, 205, 199, 100, 26, ID_PORT);
         AddLabel(hwnd, L"Passphrase", 45, 239, 150);
         AddControl(hwnd, L"EDIT", L"", WS_BORDER | ES_PASSWORD | ES_AUTOHSCROLL, 205, 236, 330, 26, ID_SECRET);
-        AddLabel(hwnd, L"Stream ID is not yet supported by the current SRT transport.", 45, 273, 620, 22);
+        AddLabel(hwnd, L"Stream ID (optional)", 45, 273, 150);
+        AddControl(hwnd, L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 205, 270, 430, 26, ID_STREAM_ID);
 
         AddControl(hwnd, L"BUTTON", L"Video outputs (device routing integration pending)",
                    BS_GROUPBOX, 24, 315, 690, 100);
