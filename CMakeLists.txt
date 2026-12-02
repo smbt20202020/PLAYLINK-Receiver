@@ -82,6 +82,10 @@ enable_testing()
 add_executable(PlaylinkReconnectBackoffTests tests/ReconnectBackoffTests.cpp)
 target_include_directories(PlaylinkReconnectBackoffTests PRIVATE src)
 add_test(NAME PlaylinkReconnectBackoffTests COMMAND PlaylinkReconnectBackoffTests)
+
+add_executable(PlaylinkSrtConfigValidationTests tests/SrtConfigValidationTests.cpp)
+target_include_directories(PlaylinkSrtConfigValidationTests PRIVATE src)
+add_test(NAME PlaylinkSrtConfigValidationTests COMMAND PlaylinkSrtConfigValidationTests)
 target_include_directories(PlaylinkReceiver PRIVATE src)
 target_include_directories(PlaylinkReceiverDiagnostics PRIVATE src)
 
