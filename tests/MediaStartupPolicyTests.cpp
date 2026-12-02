@@ -8,7 +8,7 @@
 
 int main() {
     using playlink::decode::ShouldFallbackToVideoOnly;
-    using playlink::decode::StartupBufferLimitReached;
+    using playlink::decode::StartupBufferWouldExceedLimits;
 
     constexpr int64_t timeout = 2000000000LL;
 
