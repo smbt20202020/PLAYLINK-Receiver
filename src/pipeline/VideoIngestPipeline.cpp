@@ -120,9 +120,18 @@ bool VideoIngestPipeline::ReadNextMediaFrame(decode::DecodedFrame& videoFrame,
         if (auto* video = std::get_if<ingest::DemuxedVideoPacket>(&packet)) {
             if (!decoder_.DecodePacket(video->data.data(), video->data.size(),
                                        video->pts, video->dts, videoFrame, outError)) return false;
-            pendingDecodedFrames_.PushVideo(std::move(videoFrame));
-            while (decoder_.TryPopDecodedFrame(videoFrame))
-                pendingDecodedFrames_.PushVideo(std::move(videoFrame));
+            if (!pendingDecodedFrames_.PushVideo(std::move(videoFrame))) {
+                outError = "Decoded video queue limit exceeded; reception was stopped to protect memory.";
+                Close();
+                return false;
+            }
+            while (decoder_.TryPopDecodedFrame(videoFrame)) {
+                if (!pendingDecodedFrames_.PushVideo(std::move(videoFrame))) {
+                    outError = "Decoded video queue limit exceeded; reception was stopped to protect memory.";
+                    Close();
+                    return false;
+                }
+            }
             if (pendingDecodedFrames_.TryPop(videoFrame, audioFrame, isAudio)) return true;
             continue;
         }
@@ -140,9 +149,18 @@ bool VideoIngestPipeline::ReadNextMediaFrame(decode::DecodedFrame& videoFrame,
         }
         if (!audioDecoder_.DecodePacket(audio.data.data(), audio.data.size(),
                                         audio.pts, audio.dts, audioFrame, outError)) return false;
-        pendingDecodedFrames_.PushAudio(std::move(audioFrame));
-        while (audioDecoder_.TryPopDecodedFrame(audioFrame))
-            pendingDecodedFrames_.PushAudio(std::move(audioFrame));
+        if (!pendingDecodedFrames_.PushAudio(std::move(audioFrame))) {
+            outError = "Decoded audio queue limit exceeded; reception was stopped to protect memory.";
+            Close();
+            return false;
+        }
+        while (audioDecoder_.TryPopDecodedFrame(audioFrame)) {
+            if (!pendingDecodedFrames_.PushAudio(std::move(audioFrame))) {
+                outError = "Decoded audio queue limit exceeded; reception was stopped to protect memory.";
+                Close();
+                return false;
+            }
+        }
         if (pendingDecodedFrames_.TryPop(videoFrame, audioFrame, isAudio)) return true;
     }
 }
