@@ -60,6 +60,10 @@ void GpuDisplayOutput::Close() {
     stats_.active = false;
 }
 
+NdiOutput::~NdiOutput() {
+    Close();
+}
+
 bool NdiOutput::IsSdkCompiled() const {
 #if defined(PLAYLINK_HAS_NDI)
     return true;
@@ -188,6 +192,10 @@ void NdiOutput::Close() {
 #else
     senderInstance_ = nullptr;
 #endif
+}
+
+DeckLinkOutput::~DeckLinkOutput() {
+    Close();
 }
 
 bool DeckLinkOutput::EnumerateDevices(std::vector<std::string>& devices, std::string& outError) {
