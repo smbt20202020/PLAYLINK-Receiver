@@ -3,8 +3,6 @@
 #include "decode/FrameDecoder.hpp"
 #include "ingest/SrtIngestTypes.hpp"
 
-#include <string>
-
 #include <atomic>
 #include <functional>
 #include <string>
