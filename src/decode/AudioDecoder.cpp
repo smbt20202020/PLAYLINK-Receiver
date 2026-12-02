@@ -1,6 +1,7 @@
 #include "decode/AudioDecoder.hpp"
 #include "decode/DecodedTimestamp.hpp"
 #include "decode/AudioSampleBuffer.hpp"
+#include "decode/AudioResampleCapacity.hpp"
 #include "decode/ResampledAudioTimestamp.hpp"
 
 #include <cstring>
@@ -172,10 +173,18 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
 
             const int64_t resamplerDelayInputSamples =
                 swr_get_delay(resampler_, frame_->sample_rate);
-            const int capacity = static_cast<int>(av_rescale_rnd(
-                resamplerDelayInputSamples + frame_->nb_samples,
-                48000, frame_->sample_rate, AV_ROUND_UP));
-            if (capacity <= 0 || capacity > 192000) {
+            int64_t resampleInputSamples = 0;
+            if (!TryGetResampleInputSampleCount(
+                    resamplerDelayInputSamples, frame_->nb_samples, resampleInputSamples)) {
+                outError = "Decoded audio resampler delay or frame sample count is invalid.";
+                stats_.lastError = outError;
+                av_frame_unref(frame_);
+                return false;
+            }
+            const int64_t capacity64 = av_rescale_rnd(
+                resampleInputSamples, 48000, frame_->sample_rate, AV_ROUND_UP);
+            int capacity = 0;
+            if (!TryNarrowResampleCapacity(capacity64, 192000, capacity)) {
                 outError = "Decoded audio frame exceeds the supported conversion buffer.";
                 stats_.lastError = outError;
                 av_frame_unref(frame_);
