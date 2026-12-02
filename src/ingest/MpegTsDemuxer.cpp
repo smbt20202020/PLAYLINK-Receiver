@@ -18,6 +18,18 @@ extern "C" {
 #endif
 
 namespace playlink::ingest {
+namespace {
+
+// MPEG-TS packets are normally small. Reject malformed or hostile packet
+// sizes before allocating/copying payloads from an untrusted network stream.
+constexpr int kMaximumCompressedPacketBytes = 64 * 1024 * 1024;
+
+bool IsUsablePacket(const AVPacket* packet) {
+    return packet != nullptr && packet->data != nullptr && packet->size > 0 &&
+           packet->size <= kMaximumCompressedPacketBytes;
+}
+
+} // namespace
 
 MpegTsDemuxer::~MpegTsDemuxer() {
     Close();
@@ -150,6 +162,16 @@ bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::stri
         if (packet_->stream_index == videoStreamIndex_) {
             const AVStream* stream = formatContext_->streams[videoStreamIndex_];
             const AVCodecParameters* parameters = stream->codecpar;
+            if (!IsUsablePacket(packet_)) {
+                av_packet_unref(packet_);
+                outError = "MPEG-TS video packet has an invalid or excessive payload size.";
+                return false;
+            }
+            if (!IsUsablePacket(packet_)) {
+                av_packet_unref(packet_);
+                outError = "MPEG-TS audio packet has an invalid or excessive payload size.";
+                return false;
+            }
             outPacket.data.assign(packet_->data, packet_->data + packet_->size);
             outPacket.streamIndex = packet_->stream_index;
             outPacket.width = parameters->width;
@@ -179,6 +201,11 @@ bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::stri
             const AVStream* stream = formatContext_->streams[audioStreamIndex_];
             const AVCodecParameters* parameters = stream->codecpar;
             DemuxedAudioPacket audio;
+            if (!IsUsablePacket(packet_)) {
+                av_packet_unref(packet_);
+                outError = "MPEG-TS audio packet has an invalid or excessive payload size.";
+                return false;
+            }
             audio.data.assign(packet_->data, packet_->data + packet_->size);
             audio.streamIndex = packet_->stream_index;
             audio.codecId = parameters->codec_id;
