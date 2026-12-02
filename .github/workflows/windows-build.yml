@@ -90,7 +90,7 @@ jobs:
             }
           }
           Copy-Item "README.md" $stage
-          foreach ($requiredDll in @("avcodec*.dll", "avformat*.dll", "avutil*.dll", "swscale*.dll")) {
+          foreach ($requiredDll in @("avcodec*.dll", "avformat*.dll", "avutil*.dll", "swscale*.dll", "swresample*.dll")) {
             if (-not (Get-ChildItem $stage -Filter $requiredDll)) {
               throw "Required FFmpeg runtime library is missing from installer staging: $requiredDll"
             }
