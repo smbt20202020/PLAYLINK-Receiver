@@ -94,6 +94,10 @@ add_executable(PlaylinkVideoFrameValidationTests tests/VideoFrameValidationTests
 target_include_directories(PlaylinkVideoFrameValidationTests PRIVATE src)
 add_test(NAME PlaylinkVideoFrameValidationTests COMMAND PlaylinkVideoFrameValidationTests)
 
+add_executable(PlaylinkAudioPlaybackQueueTests tests/AudioPlaybackQueueTests.cpp)
+target_include_directories(PlaylinkAudioPlaybackQueueTests PRIVATE src)
+add_test(NAME PlaylinkAudioPlaybackQueueTests COMMAND PlaylinkAudioPlaybackQueueTests)
+
 add_executable(PlaylinkAudioDecoderConfigTests
     tests/AudioDecoderConfigTests.cpp
     src/decode/AudioDecoder.cpp)
