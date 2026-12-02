@@ -618,10 +618,14 @@ void DeckLinkOutput::Close() {
 #endif
 #if defined(PLAYLINK_HAS_DECKLINK)
     if (deckLinkOutput_ != nullptr) {
-        // Keep the completion callback registered while stopping playback:
-        // DeckLink reports flushed scheduled frames through that callback,
-        // which owns the final Release() for every accepted frame.
-        // shuttingDown_ prevents the callback from queuing any replacement.
+        // Stop callback work from scheduling replacement frames and wait
+        // for any scheduler pump already in flight. Keep the callback
+        // registered while stopping: DeckLink can report flushed frames
+        // through ScheduledFrameCompleted, which releases their references.
+        if (frameCompletionCallback_ != nullptr) {
+            auto* callback = static_cast<DeckLinkFrameCompletionCallback*>(frameCompletionCallback_);
+            callback->StopAndWait();
+        }
         if (scheduledFrameCount_ > 0) {
             deckLinkOutput_->StopScheduledPlayback(
                 0, nullptr, scheduleTimeScale_ > 0 ? scheduleTimeScale_ : 1);
@@ -629,8 +633,6 @@ void DeckLinkOutput::Close() {
         }
         if (frameCompletionCallback_ != nullptr) {
             deckLinkOutput_->SetScheduledFrameCompletionCallback(nullptr);
-            auto* callback = static_cast<DeckLinkFrameCompletionCallback*>(frameCompletionCallback_);
-            callback->StopAndWait();
             frameCompletionCallback_->Release();
             frameCompletionCallback_ = nullptr;
         }
