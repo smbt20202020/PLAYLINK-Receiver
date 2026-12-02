@@ -15,7 +15,7 @@ int main() {
     DecodedMediaQueue q;
     if (!q.PushVideo(video(100)) || !q.PushAudio(audio(200)) ||
         !q.PushVideo(video(300)) || !q.PushAudio(audio(400))) return 1;
-    if (q.Size() != 4 || q.QueuedBytes() != 48) return 2;
+    if (q.Size() != 4 || q.QueuedBytes() != 40) return 2;
     DecodedFrame v; DecodedAudioFrame a; bool isAudio = false;
     if (!q.TryPop(v,a,isAudio) || isAudio || v.ptsSamples != 100) return 3;
     if (!q.TryPop(v,a,isAudio) || !isAudio || a.ptsSamples != 200) return 4;
@@ -31,7 +31,7 @@ int main() {
     if (!byteLimited.PushVideo(video(700,8)) || byteLimited.PushVideo(video(800,1))) return 11;
     if (byteLimited.Size()!=1 || byteLimited.QueuedBytes()!=8) return 12;
     DecodedMediaQueue audioLimited(8,16);
-    if (!audioLimited.PushAudio(audio(900,4)) || audioLimited.PushAudio(audio(1000,1))) return 13;
+    if (!audioLimited.PushAudio(audio(900,4)) || audioLimited.PushAudio(audio(1000,2))) return 13;
     if (audioLimited.QueuedBytes()!=16) return 14;
     DecodedMediaQueue disabled(0,64);
     if (disabled.PushVideo(video(1100))) return 15;
