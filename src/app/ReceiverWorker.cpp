@@ -7,8 +7,10 @@
 #include "pipeline/VideoIngestPipeline.hpp"
 #include "output/OutputDevices.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
+#include <thread>
 #include <utility>
 
 namespace playlink::app {
@@ -157,8 +159,51 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 continue;
             }
-            if (!error.empty()) report(error);
-            break;
+
+            ingest::IngestStatus reconnectStatus;
+            if (!ingestEngine.GetStatus(config.channelId, reconnectStatus) ||
+                !reconnectStatus.active || !config.reconnect.enabled) {
+                if (!error.empty()) report(error);
+                break;
+            }
+
+            // The demuxer/decoder state belongs to the old transport session.
+            // Tear it down before reopening SRT, then probe a fresh MPEG-TS
+            // stream and initialize FFmpeg again after the transport returns.
+            pipeline.Close();
+            const int delayMs = std::max(0, reconnectStatus.nextRetryDelayMs);
+            report("SRT disconnected; retrying in " + std::to_string(delayMs) + " ms.");
+            int remainingMs = delayMs;
+            while (remainingMs > 0 && !stopRequested_.load()) {
+                const int sliceMs = std::min(remainingMs, 100);
+                std::this_thread::sleep_for(std::chrono::milliseconds(sliceMs));
+                remainingMs -= sliceMs;
+            }
+            if (stopRequested_.load()) break;
+
+            std::string reconnectError;
+            if (!ingestEngine.AdvanceReconnect(config.channelId, false, reconnectError)) {
+                report(reconnectError.empty() ? "SRT reconnect attempt failed." : reconnectError);
+            }
+            if (!ingestEngine.GetStatus(config.channelId, reconnectStatus) ||
+                !reconnectStatus.active) {
+                report(reconnectStatus.lastMessage.empty()
+                    ? "SRT reconnection has stopped." : reconnectStatus.lastMessage);
+                break;
+            }
+
+            report("SRT transport restored; reopening MPEG-TS decoder...");
+            if (!pipeline.Open(config.channelId, error,
+                               [this]() { return stopRequested_.load(); })) {
+                if (stopRequested_.load()) break;
+                std::string pipelineError = error.empty()
+                    ? "Could not reopen the MPEG-TS video pipeline." : error;
+                std::string stateError;
+                ingestEngine.HandleConnectionLost(config.channelId, pipelineError, stateError);
+                report(pipelineError);
+                continue;
+            }
+            report("Video stream restored; decoding is active.");
         }
 
         ndiOutput.Close();
