@@ -12,6 +12,7 @@ extern "C" {
 #include <libavutil/avutil.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/mem.h>
+#include <libavutil/mathematics.h>
 #include <libswscale/swscale.h>
 }
 #endif
@@ -195,6 +196,8 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             if (decodedPts == AV_NOPTS_VALUE) decodedPts = frame_->pts;
             if (decodedPts == AV_NOPTS_VALUE) decodedPts = fallbackPts;
             decoded.pts = decodedPts < 0 ? 0 : static_cast<uint64_t>(decodedPts);
+            decoded.ptsSamples = decodedPts == AV_NOPTS_VALUE
+                ? 0 : av_rescale_q(decodedPts, codecContext_->pkt_timebase, AVRational{1, 48000});
             decodedFrames_.push_back(std::move(decoded));
             ++stats_.framesDecoded;
             av_frame_unref(frame_);
