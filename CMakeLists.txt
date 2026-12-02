@@ -93,6 +93,12 @@ add_test(NAME PlaylinkSrtConfigValidationTests COMMAND PlaylinkSrtConfigValidati
 add_executable(PlaylinkVideoFrameValidationTests tests/VideoFrameValidationTests.cpp)
 target_include_directories(PlaylinkVideoFrameValidationTests PRIVATE src)
 add_test(NAME PlaylinkVideoFrameValidationTests COMMAND PlaylinkVideoFrameValidationTests)
+
+add_executable(PlaylinkAudioDecoderConfigTests
+    tests/AudioDecoderConfigTests.cpp
+    src/decode/AudioDecoder.cpp)
+target_include_directories(PlaylinkAudioDecoderConfigTests PRIVATE src)
+add_test(NAME PlaylinkAudioDecoderConfigTests COMMAND PlaylinkAudioDecoderConfigTests)
 target_include_directories(PlaylinkReceiver PRIVATE src)
 target_include_directories(PlaylinkReceiverDiagnostics PRIVATE src)
 
