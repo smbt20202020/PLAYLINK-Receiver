@@ -1,4 +1,5 @@
 #include "decode/FrameDecoder.hpp"
+#include "decode/DecodedTimestamp.hpp"
 #include "decode/VideoFrameValidation.hpp"
 
 #include <cerrno>
@@ -192,9 +193,9 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.height = height;
             decoded.fpsNum = config_.fpsNum;
             decoded.fpsDen = config_.fpsDen;
-            int64_t decodedPts = frame_->best_effort_timestamp;
-            if (decodedPts == AV_NOPTS_VALUE) decodedPts = frame_->pts;
-            if (decodedPts == AV_NOPTS_VALUE && hasAcceptedPacketPts_) decodedPts = lastAcceptedPacketPts_;
+            const int64_t decodedPts = ResolveDecodedTimestamp(
+                frame_->best_effort_timestamp, frame_->pts,
+                lastAcceptedPacketPts_, hasAcceptedPacketPts_);
             decoded.pts = decodedPts < 0 ? 0 : static_cast<uint64_t>(decodedPts);
             decoded.ptsSamples = decodedPts == AV_NOPTS_VALUE
                 ? 0 : av_rescale_q(decodedPts, codecContext_->pkt_timebase, AVRational{1, 48000});
