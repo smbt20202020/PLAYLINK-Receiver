@@ -73,7 +73,7 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
         return false;
     }
     if (config.streamId.size() > 512) {
-        outError = "SRT Stream ID cannot exceed 512 characters.";
+        outError = "SRT Stream ID cannot exceed 512 bytes.";
         return false;
     }
     if (!config.passphrase.empty() &&
