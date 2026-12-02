@@ -76,6 +76,12 @@ endif()
 
 # CI runs this console target; it must not launch and wait for the GUI event loop.
 add_executable(PlaylinkReceiverDiagnostics src/main.cpp)
+
+# Deterministic unit tests for transport-independent reconnect policy.
+enable_testing()
+add_executable(PlaylinkReconnectBackoffTests tests/ReconnectBackoffTests.cpp)
+target_include_directories(PlaylinkReconnectBackoffTests PRIVATE src)
+add_test(NAME PlaylinkReconnectBackoffTests COMMAND PlaylinkReconnectBackoffTests)
 target_include_directories(PlaylinkReceiver PRIVATE src)
 target_include_directories(PlaylinkReceiverDiagnostics PRIVATE src)
 
