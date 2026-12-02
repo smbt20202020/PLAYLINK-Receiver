@@ -191,9 +191,10 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.height = height;
             decoded.fpsNum = config_.fpsNum;
             decoded.fpsDen = config_.fpsDen;
-            decoded.pts = frame_->pts == AV_NOPTS_VALUE
-                ? (fallbackPts < 0 ? 0 : static_cast<uint64_t>(fallbackPts))
-                : (frame_->pts < 0 ? 0 : static_cast<uint64_t>(frame_->pts));
+            int64_t decodedPts = frame_->best_effort_timestamp;
+            if (decodedPts == AV_NOPTS_VALUE) decodedPts = frame_->pts;
+            if (decodedPts == AV_NOPTS_VALUE) decodedPts = fallbackPts;
+            decoded.pts = decodedPts < 0 ? 0 : static_cast<uint64_t>(decodedPts);
             decodedFrames_.push_back(std::move(decoded));
             ++stats_.framesDecoded;
             av_frame_unref(frame_);
