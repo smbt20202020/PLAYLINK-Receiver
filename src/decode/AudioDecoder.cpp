@@ -1,6 +1,7 @@
 #include "decode/AudioDecoder.hpp"
 #include "decode/DecodedTimestamp.hpp"
 #include "decode/AudioSampleBuffer.hpp"
+#include "decode/ResampledAudioTimestamp.hpp"
 
 #include <cstring>
 #include <limits>
@@ -161,8 +162,10 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
                 resamplerInputFormat_ = static_cast<int>(inputFormat);
             }
 
+            const int64_t resamplerDelayInputSamples =
+                swr_get_delay(resampler_, frame_->sample_rate);
             const int capacity = static_cast<int>(av_rescale_rnd(
-                swr_get_delay(resampler_, frame_->sample_rate) + frame_->nb_samples,
+                resamplerDelayInputSamples + frame_->nb_samples,
                 48000, frame_->sample_rate, AV_ROUND_UP));
             if (capacity <= 0 || capacity > 192000) {
                 outError = "Decoded audio frame exceeds the supported conversion buffer.";
@@ -197,9 +200,19 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.sampleCount = converted;
             const int64_t framePts = ResolveDecodedTimestamp(
                 frame_->best_effort_timestamp, frame_->pts);
-            decoded.ptsSamples = framePts == AV_NOPTS_VALUE
-                ? (std::numeric_limits<int64_t>::min)()
-                : av_rescale_q(framePts, codecContext_->pkt_timebase, AVRational{1, 48000});
+            if (framePts == AV_NOPTS_VALUE) {
+                decoded.ptsSamples = (std::numeric_limits<int64_t>::min)();
+            } else {
+                const int64_t framePtsSamples =
+                    av_rescale_q(framePts, codecContext_->pkt_timebase, AVRational{1, 48000});
+                if (!ResolveResampledAudioStartPts(framePtsSamples, resamplerDelayInputSamples,
+                                                   frame_->sample_rate, decoded.ptsSamples)) {
+                    outError = "Could not safely account for audio resampler delay in the presentation timestamp.";
+                    stats_.lastError = outError;
+                    av_frame_unref(frame_);
+                    return false;
+                }
+            }
             if (converted > 0) {
                 if (decodedFrames_.size() >= 8) {
                     outError = "Audio decoder output queue is full; audio consumer is falling behind.";
