@@ -144,9 +144,20 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
 
             const int width = frame_->width;
             const int height = frame_->height;
+            // Validate untrusted stream dimensions before calculating BGRA
+            // strides or allocating a potentially enormous preview buffer.
+            if (width <= 0 || height <= 0 ||
+                width > (std::numeric_limits<int>::max)() / 4 ||
+                av_image_check_size(static_cast<unsigned int>(width),
+                                    static_cast<unsigned int>(height), 0, nullptr) < 0) {
+                outError = "FFmpeg returned decoded frame dimensions outside the supported image limits.";
+                stats_.lastError = outError;
+                av_frame_unref(frame_);
+                return false;
+            }
             const int required = av_image_get_buffer_size(AV_PIX_FMT_BGRA, width, height, 1);
-            if (width <= 0 || height <= 0 || required <= 0) {
-                outError = "FFmpeg returned invalid decoded frame dimensions.";
+            if (required <= 0) {
+                outError = "FFmpeg could not calculate a valid BGRA frame buffer size.";
                 stats_.lastError = outError;
                 av_frame_unref(frame_);
                 return false;
