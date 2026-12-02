@@ -171,11 +171,11 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             // Tear it down before reopening SRT, then probe a fresh MPEG-TS
             // stream and initialize FFmpeg again after the transport returns.
             pipeline.Close();
-            const int delayMs = std::max(0, reconnectStatus.nextRetryDelayMs);
+            const int delayMs = (std::max)(0, reconnectStatus.nextRetryDelayMs);
             report("SRT disconnected; retrying in " + std::to_string(delayMs) + " ms.");
             int remainingMs = delayMs;
             while (remainingMs > 0 && !stopRequested_.load()) {
-                const int sliceMs = std::min(remainingMs, 100);
+                const int sliceMs = (std::min)(remainingMs, 100);
                 std::this_thread::sleep_for(std::chrono::milliseconds(sliceMs));
                 remainingMs -= sliceMs;
             }
