@@ -264,6 +264,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     }
                     if (!ready && startupBuffer.size() >= kMaxStartupBufferedFrames) {
                         error = "A/V startup buffer reached its safety limit before a valid presentation clock was available.";
+                        report(error);
                         break;
                     }
                     if (!ready) continue;
