@@ -2,6 +2,10 @@
 
 #include "output/OutputDevice.hpp"
 
+#include <atomic>
+#include <deque>
+#include <mutex>
+
 #include <cstdint>
 #include <string>
 #include <vector>
