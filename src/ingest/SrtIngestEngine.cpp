@@ -72,6 +72,10 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
         outError = "SRT latency and receive timeout must not be negative.";
         return false;
     }
+    if (config.streamId.size() > 512) {
+        outError = "SRT Stream ID cannot exceed 512 characters.";
+        return false;
+    }
     if (!config.passphrase.empty() &&
         (config.pbKeyLen != 16 && config.pbKeyLen != 24 && config.pbKeyLen != 32)) {
         outError = "SRT encryption key length must be 16, 24, or 32 bytes.";
@@ -185,6 +189,29 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
                 HandleConnectionLost(channelId, outError, outError);
                 return -1;
             }
+            if (!activeConfig_.streamId.empty()) {
+                char incomingStreamId[513]{};
+                int streamIdLength = static_cast<int>(sizeof(incomingStreamId));
+                if (srt_getsockopt(accepted, 0, SRTO_STREAMID,
+                                   incomingStreamId, &streamIdLength) == SRT_ERROR) {
+                    const std::string reason =
+                        std::string("Could not read incoming SRT Stream ID: ") +
+                        srt_getlasterror_str();
+                    srt_close(accepted);
+                    status_.lastMessage = reason;
+                    EmitEvent(IngestEventType::Failed, status_);
+                    return 0;
+                }
+                if (streamIdLength < 0 || streamIdLength > 512 ||
+                    std::string(incomingStreamId,
+                                static_cast<std::size_t>(streamIdLength)) != activeConfig_.streamId) {
+                    srt_close(accepted);
+                    status_.lastMessage = "Rejected SRT caller: Stream ID did not match.";
+                    EmitEvent(IngestEventType::Failed, status_);
+                    return 0;
+                }
+            }
+
             socketHandle_ = accepted;
             status_.connected = true;
             status_.lastMessage = "SRT client accepted";
@@ -283,7 +310,10 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
         }
     }
 
-    if (!activeConfig_.streamId.empty() &&
+    // Stream ID is sent by the Caller. In Listener mode the configured
+    // value is an expected ID and is checked on the socket returned by accept.
+    if (activeConfig_.role == playlink::core::TransportRole::Caller &&
+        !activeConfig_.streamId.empty() &&
         srt_setsockopt(sock, 0, SRTO_STREAMID, activeConfig_.streamId.c_str(),
                        static_cast<int>(activeConfig_.streamId.size())) == SRT_ERROR) {
         outError = std::string("Could not configure SRT Stream ID: ") + srt_getlasterror_str();
