@@ -28,6 +28,7 @@ set(CORE_SOURCES
 
 set(INGEST_SOURCES
     src/ingest/SrtIngestTypes.hpp
+    src/ingest/SrtConfigValidation.hpp
     src/ingest/SrtIngestEngine.hpp
     src/ingest/SrtIngestEngine.cpp
     src/ingest/MpegTsDemuxer.hpp
