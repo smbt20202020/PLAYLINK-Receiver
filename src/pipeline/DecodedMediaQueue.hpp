@@ -45,9 +45,9 @@ public:
             queuedBytes_ -= frame->pixels.size();
             video = std::move(*frame);
         } else {
-            auto& frame = std::get<decode::DecodedAudioFrame>(queue_.front());
-            queuedBytes_ -= frame.samples.size() * sizeof(float);
-            audio = std::move(frame);
+            auto& audioFrame = std::get<decode::DecodedAudioFrame>(queue_.front());
+            queuedBytes_ -= audioFrame.samples.size() * sizeof(float);
+            audio = std::move(audioFrame);
             isAudio = true;
         }
         queue_.pop_front();
