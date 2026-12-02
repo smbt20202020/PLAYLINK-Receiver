@@ -63,6 +63,7 @@ private:
 #if defined(PLAYLINK_HAS_DECKLINK)
     IDeckLink* deckLinkDevice_ = nullptr;
     IDeckLinkOutput* deckLinkOutput_ = nullptr;
+    bool comNeedsUninitialize_ = false;
 #else
     void* deviceInstance_ = nullptr;
 #endif
