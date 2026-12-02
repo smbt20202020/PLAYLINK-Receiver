@@ -42,7 +42,9 @@ public:
             return false;
         }
         const std::size_t sampleCount = static_cast<std::size_t>(frame.sampleCount);
-        if (sampleCount > (std::numeric_limits<std::size_t>::max)() / 2U ||
+        if (frame.ptsSamples > (std::numeric_limits<int64_t>::max)() -
+                                   static_cast<int64_t>(sampleCount) ||
+            sampleCount > (std::numeric_limits<std::size_t>::max)() / 2U ||
             frame.samples.size() != sampleCount * 2U ||
             sampleCount > (std::numeric_limits<std::size_t>::max)() / (2U * sizeof(float))) {
             std::lock_guard<std::mutex> lock(mutex_);
