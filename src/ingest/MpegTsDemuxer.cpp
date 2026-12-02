@@ -133,6 +133,97 @@ bool MpegTsDemuxer::Open(TransportReadCallback reader, std::string& outError,
 #endif
 }
 
+
+bool MpegTsDemuxer::ReadNextPacket(DemuxedPacket& outPacket, std::string& outError) {
+    outError.clear();
+    outPacket = DemuxedVideoPacket{};
+#if defined(PLAYLINK_HAS_FFMPEG)
+    if (!opened_ || !formatContext_ || !packet_) {
+        outError = "MPEG-TS demuxer is not open.";
+        return false;
+    }
+
+    for (;;) {
+        const int result = av_read_frame(formatContext_, packet_);
+        if (result < 0) {
+            if (!callbackError_.empty()) outError = callbackError_;
+            else if (result == AVERROR(EAGAIN)) outError = "No SRT transport data is available yet.";
+            else if (result == AVERROR_EOF) outError = "The MPEG-TS input has ended.";
+            else {
+                char errorBuffer[AV_ERROR_MAX_STRING_SIZE]{};
+                av_strerror(result, errorBuffer, sizeof(errorBuffer));
+                outError = std::string("MPEG-TS demux error: ") + errorBuffer;
+            }
+            return false;
+        }
+
+        const int streamIndex = packet_->stream_index;
+        if (streamIndex != videoStreamIndex_ && streamIndex != audioStreamIndex_) {
+            av_packet_unref(packet_);
+            continue;
+        }
+        if (!IsUsablePacket(packet_)) {
+            av_packet_unref(packet_);
+            outError = streamIndex == videoStreamIndex_
+                ? "MPEG-TS video packet has an invalid or excessive payload size."
+                : "MPEG-TS audio packet has an invalid or excessive payload size.";
+            return false;
+        }
+
+        const AVStream* stream = formatContext_->streams[streamIndex];
+        const AVCodecParameters* parameters = stream->codecpar;
+        if (streamIndex == videoStreamIndex_) {
+            DemuxedVideoPacket video;
+            video.data.assign(packet_->data, packet_->data + packet_->size);
+            video.streamIndex = streamIndex;
+            video.width = parameters->width;
+            video.height = parameters->height;
+            video.codecId = parameters->codec_id;
+            video.pts = packet_->pts;
+            video.dts = packet_->dts;
+            video.duration = packet_->duration;
+            video.timeBaseNum = stream->time_base.num;
+            video.timeBaseDen = stream->time_base.den;
+            const AVRational frameRate = stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0
+                ? stream->avg_frame_rate : stream->r_frame_rate;
+            if (frameRate.num > 0 && frameRate.den > 0) {
+                video.fpsNum = frameRate.num;
+                video.fpsDen = frameRate.den;
+            }
+            if (!codecConfigDelivered_ && parameters->extradata && parameters->extradata_size > 0) {
+                video.codecExtradata.assign(parameters->extradata,
+                    parameters->extradata + parameters->extradata_size);
+                codecConfigDelivered_ = true;
+            }
+            outPacket = std::move(video);
+        } else {
+            DemuxedAudioPacket audio;
+            audio.data.assign(packet_->data, packet_->data + packet_->size);
+            audio.streamIndex = streamIndex;
+            audio.codecId = parameters->codec_id;
+            audio.sampleRate = parameters->sample_rate;
+            audio.channels = parameters->ch_layout.nb_channels;
+            audio.pts = packet_->pts;
+            audio.dts = packet_->dts;
+            audio.duration = packet_->duration;
+            audio.timeBaseNum = stream->time_base.num;
+            audio.timeBaseDen = stream->time_base.den;
+            if (!audioCodecConfigDelivered_ && parameters->extradata && parameters->extradata_size > 0) {
+                audio.codecExtradata.assign(parameters->extradata,
+                    parameters->extradata + parameters->extradata_size);
+                audioCodecConfigDelivered_ = true;
+            }
+            outPacket = std::move(audio);
+        }
+        av_packet_unref(packet_);
+        return true;
+    }
+#else
+    outError = "FFmpeg support is not enabled; MPEG-TS demuxing is unavailable.";
+    return false;
+#endif
+}
+
 bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::string& outError) {
     outError.clear();
     outPacket = {};
