@@ -74,6 +74,9 @@ private:
     BMDTimeValue nextDisplayTime_ = 0;
     unsigned int scheduledFrameCount_ = 0;
     IDeckLinkVideoOutputCallback* frameCompletionCallback_ = nullptr;
+    std::deque<IDeckLinkMutableVideoFrame*> pendingFrames_;
+    std::mutex scheduleMutex_;
+    void PumpScheduledFrames();
 #else
     void* deviceInstance_ = nullptr;
 #endif
