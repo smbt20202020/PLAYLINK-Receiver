@@ -162,14 +162,20 @@ void StartWorker(HWND hwnd) {
             }
         },
         [target](const playlink::decode::DecodedFrame& frame) {
+            bool postFrameMessage = false;
             {
+                // Keep the pending-frame update and message-pending flag in
+                // one critical section so the UI cannot clear the flag
+                // between a producer's frame update and its PostMessage.
                 std::lock_guard<std::mutex> lock(g_frameMutex);
                 g_pendingFrame = frame;
-            }
-            if (!g_frameMessagePending.exchange(true)) {
-                if (!PostMessageW(target, WM_APP_FRAME, 0, 0)) {
-                    g_frameMessagePending.store(false);
+                if (!g_frameMessagePending.exchange(true)) {
+                    postFrameMessage = true;
                 }
+            }
+            if (postFrameMessage && !PostMessageW(target, WM_APP_FRAME, 0, 0)) {
+                std::lock_guard<std::mutex> lock(g_frameMutex);
+                g_frameMessagePending.store(false);
             }
         },
         error);
