@@ -3,6 +3,7 @@
 #endif
 
 #include "ingest/SrtIngestEngine.hpp"
+#include "ingest/ReconnectBackoff.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -474,16 +475,9 @@ bool SrtIngestEngine::GetStatus(const std::string& channelId, IngestStatus& outS
 }
 
 int SrtIngestEngine::ComputeNextDelayMs(int attemptNumber) const {
-    int base = std::max(100, activeConfig_.reconnect.baseDelayMs);
-    int cap = std::max(base, activeConfig_.reconnect.maxDelayMs);
-    long long delay = static_cast<long long>(base);
-    for (int i = 1; i < attemptNumber; ++i) {
-        if (delay >= cap) {
-            return cap;
-        }
-        delay *= 2;
-    }
-    return static_cast<int>(std::min<long long>(delay, cap));
+    return ComputeReconnectDelayMs(activeConfig_.reconnect.baseDelayMs,
+                                   activeConfig_.reconnect.maxDelayMs,
+                                   attemptNumber);
 }
 
 void SrtIngestEngine::EmitEvent(IngestEventType type, const IngestStatus& status) {
