@@ -239,40 +239,42 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             error.clear();
             if (pipeline.ReadNextMediaFrame(frame, audioFrame, isAudioFrame, error)) {
                 if (startupPending) {
+                    const bool hasMediaFrame = isAudioFrame || !frame.pixels.empty();
                     const std::size_t incomingBytes = isAudioFrame
                         ? (audioFrame.samples.size() <=
                                (std::numeric_limits<std::size_t>::max)() / sizeof(float)
                                ? audioFrame.samples.size() * sizeof(float)
                                : (std::numeric_limits<std::size_t>::max)())
                         : frame.pixels.size();
-                    if ((isAudioFrame || !frame.pixels.empty()) &&
+                    const bool bufferLimitWouldBeExceeded = hasMediaFrame &&
                         playlink::decode::StartupBufferWouldExceedLimits(
                             startupBuffer.size(), startupBufferedBytes, incomingBytes,
-                            kMaxStartupBufferedFrames, kMaxStartupBufferedBytes)) {
-                        error = "A/V startup buffer reached its frame or memory safety limit before a valid presentation clock was available.";
-                        report(error);
-                        break;
-                    }
+                            kMaxStartupBufferedFrames, kMaxStartupBufferedBytes);
+
+                    // Observe timestamps even when the incoming frame cannot be
+                    // retained. This lets a safe video-only fallback start from
+                    // the valid frame that reached the memory/count boundary.
                     if (isAudioFrame) {
                         scheduler.Observe(decode::ScheduledMediaKind::Audio, audioFrame.ptsSamples);
-                        startupBufferedBytes += incomingBytes;
-                        startupBuffer.emplace_back(std::move(audioFrame));
                     } else if (!frame.pixels.empty()) {
                         scheduler.Observe(decode::ScheduledMediaKind::Video, frame.ptsSamples);
-                        startupBufferedBytes += incomingBytes;
-                        startupBuffer.emplace_back(std::move(frame));
                     }
+
                     decode::MediaSchedulePlan plan;
                     bool ready = scheduler.TryStart(monotonicNowNs(), plan);
-                    if (!ready && playlink::decode::ShouldFallbackToVideoOnly(
-                            expectAudio,
-                            std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                std::chrono::steady_clock::now() - startupStartedAt).count(),
-                            std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                kAudioStartupTimeout).count())) {
-                        // Degraded-start policy: after two seconds without a valid
-                        // audio timestamp, start video-only and discard audio for
-                        // this connection. Reconnect retries full A/V startup.
+                    const bool audioTimedOut = playlink::decode::ShouldFallbackToVideoOnly(
+                        expectAudio,
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now() - startupStartedAt).count(),
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            kAudioStartupTimeout).count());
+                    const bool degradedByBufferLimit = !ready && expectAudio &&
+                                                       bufferLimitWouldBeExceeded;
+                    if (!ready && expectAudio &&
+                        (audioTimedOut || bufferLimitWouldBeExceeded)) {
+                        // Do not let a delayed/missing audio timestamp turn the
+                        // bounded startup queue into an unbounded memory wait.
+                        // A capacity-triggered fallback is explicitly reported.
                         scheduler = decode::MediaPresentationScheduler(true, false, kStartupLeadNs);
                         for (auto it = startupBuffer.begin(); it != startupBuffer.end();) {
                             if (auto* bufferedVideo = std::get_if<decode::DecodedFrame>(&*it)) {
@@ -288,16 +290,31 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                         expectAudio = false;
                         ready = scheduler.TryStart(monotonicNowNs(), plan);
                         report(ready
-                            ? "Audio timestamp did not arrive within 2 seconds; starting video-only for this connection."
-                            : "Audio startup timed out; waiting for a valid video timestamp.");
+                            ? (degradedByBufferLimit
+                                ? "Audio timestamp was delayed; startup memory limit triggered video-only mode for this connection."
+                                : "Audio timestamp did not arrive within 2 seconds; starting video-only for this connection.")
+                            : "Audio startup was abandoned; waiting for a valid video timestamp.");
                     }
-                    if (!ready && playlink::decode::StartupBufferLimitReached(
-                                     startupBuffer.size(), kMaxStartupBufferedFrames)) {
-                        error = "A/V startup buffer reached its safety limit before a valid presentation clock was available.";
+
+                    bool currentVideoBuffered = false;
+                    if (!bufferLimitWouldBeExceeded && hasMediaFrame &&
+                        !(expectAudio == false && isAudioFrame && !ready)) {
+                        startupBufferedBytes += incomingBytes;
+                        if (isAudioFrame) {
+                            startupBuffer.emplace_back(std::move(audioFrame));
+                        } else {
+                            startupBuffer.emplace_back(std::move(frame));
+                            currentVideoBuffered = true;
+                        }
+                    }
+
+                    if (!ready && bufferLimitWouldBeExceeded) {
+                        error = "A/V startup could not establish a valid video clock before reaching its frame or memory safety limit.";
                         report(error);
                         break;
                     }
                     if (!ready) continue;
+
                     startupPending = false;
                     report(expectAudio ? "Shared audio/video presentation clock established."
                                        : "Video presentation clock established.");
@@ -308,6 +325,9 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     }
                     startupBuffer.clear();
                     startupBufferedBytes = 0;
+                    if (!isAudioFrame && !frame.pixels.empty() && !currentVideoBuffered) {
+                        if (waitForVideoDeadline(frame.ptsSamples)) presentVideoFrame(frame);
+                    }
                     continue;
                 }
                 // Audio is decoded and consumed in order; audio-device output
