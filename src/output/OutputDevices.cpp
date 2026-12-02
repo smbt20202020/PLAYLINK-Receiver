@@ -4,6 +4,7 @@
 #include <vector>
 #include <string>
 #include <utility>
+#include <limits>
 
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
 #include <windows.h>
@@ -124,15 +125,31 @@ bool NdiOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
         stats_.lastError = outError;
         return false;
     }
+    if (frame.width <= 0 || frame.height <= 0 ||
+        frame.width > (std::numeric_limits<int>::max)() / 4 ||
+        frame.fpsNum <= 0 || frame.fpsDen <= 0) {
+        outError = "NDI frame dimensions or frame rate are invalid.";
+        stats_.lastError = outError;
+        return false;
+    }
+    const std::size_t width = static_cast<std::size_t>(frame.width);
+    const std::size_t height = static_cast<std::size_t>(frame.height);
+    const std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
+    if (height > maxSize / width || width * height > maxSize / 4) {
+        outError = "NDI frame dimensions exceed the supported buffer size.";
+        stats_.lastError = outError;
+        return false;
+    }
+    const std::size_t requiredBytes = width * height * 4;
+    if (frame.sizeBytes < requiredBytes) {
+        outError = "NDI frame buffer is smaller than the declared BGRA dimensions.";
+        stats_.lastError = outError;
+        return false;
+    }
 
 #if defined(PLAYLINK_HAS_NDI)
     if (senderInstance_ == nullptr) {
         outError = "NDI sender instance is not available.";
-        stats_.lastError = outError;
-        return false;
-    }
-    if (frame.sizeBytes < static_cast<std::size_t>(frame.width) * static_cast<std::size_t>(frame.height) * 4) {
-        outError = "NDI frame buffer is smaller than the declared BGRA dimensions.";
         stats_.lastError = outError;
         return false;
     }
