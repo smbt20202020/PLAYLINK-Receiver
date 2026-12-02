@@ -140,13 +140,24 @@ if(ENABLE_NDI)
 endif()
 
 if(ENABLE_DECKLINK)
-    find_path(DECKLINK_INCLUDE_DIR DeckLinkAPI.h HINTS "${PLAYLINK_DECKLINK_ROOT}/Win/include" "${PLAYLINK_DECKLINK_ROOT}/include")
-    if(DECKLINK_INCLUDE_DIR)
+    find_path(DECKLINK_INCLUDE_DIR DeckLinkAPI.h
+        HINTS
+            "${PLAYLINK_DECKLINK_ROOT}/Win/include"
+            "${PLAYLINK_DECKLINK_ROOT}/include")
+    find_library(DECKLINK_LIBRARY
+        NAMES DeckLinkAPI
+        HINTS
+            "${PLAYLINK_DECKLINK_ROOT}/Win/lib/x64"
+            "${PLAYLINK_DECKLINK_ROOT}/Win/lib"
+            "${PLAYLINK_DECKLINK_ROOT}/lib/x64"
+            "${PLAYLINK_DECKLINK_ROOT}/lib")
+    if(DECKLINK_INCLUDE_DIR AND DECKLINK_LIBRARY)
         set(PLAYLINK_ACTIVE_DECKLINK ON)
         target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_DECKLINK)
         target_include_directories(PlaylinkReceiver PRIVATE ${DECKLINK_INCLUDE_DIR})
+        target_link_libraries(PlaylinkReceiver PRIVATE ${DECKLINK_LIBRARY})
     else()
-        message(WARNING "ENABLE_DECKLINK is ON, but DeckLink SDK headers were not found; building DeckLink output in fallback mode.")
+        message(WARNING "ENABLE_DECKLINK is ON, but the DeckLink SDK headers and/or x64 import library were not found; building DeckLink output in fallback mode.")
     endif()
 endif()
 
