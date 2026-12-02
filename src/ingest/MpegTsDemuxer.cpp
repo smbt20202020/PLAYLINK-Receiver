@@ -18,6 +18,7 @@ extern "C" {
 #endif
 
 namespace playlink::ingest {
+#if defined(PLAYLINK_HAS_FFMPEG)
 namespace {
 
 // MPEG-TS packets are normally small. Reject malformed or hostile packet
@@ -30,6 +31,7 @@ bool IsUsablePacket(const AVPacket* packet) {
 }
 
 } // namespace
+#endif
 
 MpegTsDemuxer::~MpegTsDemuxer() {
     Close();
