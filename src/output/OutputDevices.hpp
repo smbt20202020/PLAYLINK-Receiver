@@ -80,6 +80,7 @@ private:
     IDeckLinkVideoOutputCallback* frameCompletionCallback_ = nullptr;
     std::deque<IDeckLinkMutableVideoFrame*> pendingFrames_;
     std::mutex scheduleMutex_;
+    std::string schedulerError_;
     std::atomic<bool> shuttingDown_{false};
 
 #else
