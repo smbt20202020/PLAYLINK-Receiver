@@ -188,6 +188,10 @@ void MpegTsDemuxer::Close() {
         avformat_close_input(&formatContext_);
     }
     if (ioContext_) {
+        // libavformat may replace the original AVIO buffer while probing or
+        // reading. Free the current buffer explicitly before releasing the
+        // custom AVIO context, as required by FFmpeg's custom-I/O example.
+        av_freep(&ioContext_->buffer);
         avio_context_free(&ioContext_);
     }
 #endif
