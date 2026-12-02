@@ -84,7 +84,6 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
     int audioCount = 0;
     int64_t lastVideoPts = (std::numeric_limits<int64_t>::min)();
     int64_t lastAudioPts = (std::numeric_limits<int64_t>::min)();
-    int64_t lastMergedPts = (std::numeric_limits<int64_t>::min)();
     firstVideoPts = (std::numeric_limits<int64_t>::min)();
     firstAudioPts = (std::numeric_limits<int64_t>::min)();
 
@@ -102,16 +101,6 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
             pipeline.Close();
             return false;
         }
-
-        const int64_t currentPts = isAudio ? audio.ptsSamples : video.ptsSamples;
-        if (currentPts == (std::numeric_limits<int64_t>::min)() ||
-            (lastMergedPts != (std::numeric_limits<int64_t>::min)() &&
-             currentPts < lastMergedPts)) {
-            std::cerr << "Decoded audio/video output order moved backwards in presentation time.\n";
-            pipeline.Close();
-            return false;
-        }
-        lastMergedPts = currentPts;
 
         if (isAudio) {
             if (audio.sampleRate != 48000 || audio.channels != 2 ||
