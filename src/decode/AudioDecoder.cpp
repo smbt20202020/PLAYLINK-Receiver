@@ -128,18 +128,37 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
                 return false;
             }
 
-            AVChannelLayout outputLayout{};
-            av_channel_layout_default(&outputLayout, 2);
-            const int resampleSetup = swr_alloc_set_opts2(
-                &resampler_, &outputLayout, AV_SAMPLE_FMT_FLTP, 48000,
-                inputLayout, static_cast<AVSampleFormat>(frame_->format),
-                frame_->sample_rate, 0, nullptr);
-            av_channel_layout_uninit(&outputLayout);
-            if (resampleSetup < 0 || !resampler_ || swr_init(resampler_) < 0) {
-                outError = "Could not initialize 48 kHz stereo audio conversion.";
-                stats_.lastError = outError;
-                av_frame_unref(frame_);
-                return false;
+            const auto inputFormat = static_cast<AVSampleFormat>(frame_->format);
+            const bool resamplerChanged = !resampler_ ||
+                resamplerInputRate_ != frame_->sample_rate ||
+                resamplerInputFormat_ != static_cast<int>(inputFormat) ||
+                av_channel_layout_compare(&resamplerInputLayout_, inputLayout) != 0;
+            if (resamplerChanged) {
+                if (resampler_) swr_free(&resampler_);
+    av_channel_layout_uninit(&resamplerInputLayout_);
+    resamplerInputRate_ = 0;
+    resamplerInputFormat_ = -1;
+                av_channel_layout_uninit(&resamplerInputLayout_);
+                if (av_channel_layout_copy(&resamplerInputLayout_, inputLayout) < 0) {
+                    outError = "Could not copy decoded audio channel layout.";
+                    stats_.lastError = outError;
+                    av_frame_unref(frame_);
+                    return false;
+                }
+                AVChannelLayout outputLayout{};
+                av_channel_layout_default(&outputLayout, 2);
+                const int resampleSetup = swr_alloc_set_opts2(
+                    &resampler_, &outputLayout, AV_SAMPLE_FMT_FLTP, 48000,
+                    inputLayout, inputFormat, frame_->sample_rate, 0, nullptr);
+                av_channel_layout_uninit(&outputLayout);
+                if (resampleSetup < 0 || !resampler_ || swr_init(resampler_) < 0) {
+                    outError = "Could not initialize 48 kHz stereo audio conversion.";
+                    stats_.lastError = outError;
+                    av_frame_unref(frame_);
+                    return false;
+                }
+                resamplerInputRate_ = frame_->sample_rate;
+                resamplerInputFormat_ = static_cast<int>(inputFormat);
             }
 
             const int capacity = static_cast<int>(av_rescale_rnd(
