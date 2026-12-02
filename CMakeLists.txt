@@ -102,6 +102,9 @@ add_test(NAME PlaylinkAudioDecoderConfigTests COMMAND PlaylinkAudioDecoderConfig
 add_executable(PlaylinkDecodedTimestampTests tests/DecodedTimestampTests.cpp)
 target_include_directories(PlaylinkDecodedTimestampTests PRIVATE src)
 add_test(NAME PlaylinkDecodedTimestampTests COMMAND PlaylinkDecodedTimestampTests)
+add_executable(PlaylinkAudioSampleBufferTests tests/AudioSampleBufferTests.cpp)
+target_include_directories(PlaylinkAudioSampleBufferTests PRIVATE src)
+add_test(NAME PlaylinkAudioSampleBufferTests COMMAND PlaylinkAudioSampleBufferTests)
 target_include_directories(PlaylinkReceiver PRIVATE src)
 target_include_directories(PlaylinkReceiverDiagnostics PRIVATE src)
 

@@ -1,5 +1,6 @@
 #include "decode/AudioDecoder.hpp"
 #include "decode/DecodedTimestamp.hpp"
+#include "decode/AudioSampleBuffer.hpp"
 
 #include <cstring>
 #include <limits>
@@ -188,7 +189,13 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
                 av_frame_unref(frame_);
                 return false;
             }
-            decoded.samples.resize(static_cast<std::size_t>(converted) * 2U);
+            if (!CompactPlanarFloatSamples(decoded.samples, static_cast<std::size_t>(capacity),
+                                           static_cast<std::size_t>(converted))) {
+                outError = "FFmpeg returned an invalid planar audio sample buffer size.";
+                stats_.lastError = outError;
+                av_frame_unref(frame_);
+                return false;
+            }
             decoded.sampleRate = 48000;
             decoded.channels = 2;
             decoded.sampleCount = converted;
