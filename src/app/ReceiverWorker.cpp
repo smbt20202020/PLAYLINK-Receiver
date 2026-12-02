@@ -82,20 +82,28 @@ void ReceiverWorker::Stop() {
 }
 
 void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig outputConfig) {
-    const auto report = [this](const std::string& message) {
-        if (statusCallback_) statusCallback_(message);
+    const auto report = [this](const std::string& message) noexcept {
+        try {
+            if (statusCallback_) statusCallback_(message);
+        } catch (...) {
+            // A UI/status callback must never terminate the receiver thread.
+        }
     };
     // Always publish a final status after running_ becomes false. The UI uses
     // this notification to re-enable Start after both normal and error exits.
     struct CompletionNotifier {
         std::atomic<bool>& running;
         std::function<void()> notify;
-        ~CompletionNotifier() {
+        ~CompletionNotifier() noexcept {
             running.store(false);
-            if (notify) notify();
+            try {
+                if (notify) notify();
+            } catch (...) {
+                // Destructors must not propagate callback exceptions.
+            }
         }
-    } completion{running_, [this]() {
-        if (statusCallback_) statusCallback_("Receiver worker stopped.");
+    } completion{running_, [report]() {
+        report("Receiver worker stopped.");
     }};
 
     try {
@@ -152,6 +160,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         output::DeckLinkOutput deckLinkOutput;
         bool ndiActive = false;
         bool sdiActive = false;
+        bool frameCallbackActive = static_cast<bool>(frameCallback_);
         if (outputConfig.ndiEnabled) {
             std::string ndiError;
             if (ndiOutput.Open(outputConfig.ndiName, ndiError)) {
@@ -175,7 +184,14 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             error.clear();
             if (pipeline.ReadFrame(frame, error)) {
                 if (!frame.pixels.empty()) {
-                    if (frameCallback_) frameCallback_(frame);
+                    if (frameCallbackActive) {
+                        try {
+                            frameCallback_(frame);
+                        } catch (...) {
+                            frameCallbackActive = false;
+                            report("Preview callback failed; reception will continue without UI frame updates.");
+                        }
+                    }
                     if (ndiActive) {
                         std::string ndiError;
                         if (!ndiOutput.SendFrame(frame.AsView(), ndiError)) {
