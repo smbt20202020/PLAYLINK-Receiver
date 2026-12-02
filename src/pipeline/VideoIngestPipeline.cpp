@@ -45,21 +45,33 @@ bool VideoIngestPipeline::Open(const std::string& channelId, std::string& outErr
     }
 
     ingest::DemuxedVideoPacket firstPacket;
-    if (!demuxer_.ReadNextVideoPacket(firstPacket, outError)) {
-        Close();
-        return false;
+    bool foundVideo = false;
+    while (!foundVideo) {
+        ingest::DemuxedPacket packet;
+        if (!demuxer_.ReadNextPacket(packet, outError)) {
+            Close();
+            return false;
+        }
+        if (auto* video = std::get_if<ingest::DemuxedVideoPacket>(&packet)) {
+            firstPacket = std::move(*video);
+            pendingPackets_.push_back(std::move(firstPacket));
+            foundVideo = true;
+        } else {
+            pendingPackets_.push_back(std::move(packet));
+        }
     }
 
+    const auto& videoConfigPacket = std::get<ingest::DemuxedVideoPacket>(pendingPackets_.back());
     decode::DecoderConfig decoderConfig;
-    decoderConfig.width = firstPacket.width;
-    decoderConfig.height = firstPacket.height;
-    decoderConfig.fpsNum = firstPacket.fpsNum;
-    decoderConfig.fpsDen = firstPacket.fpsDen;
-    decoderConfig.timeBaseNum = firstPacket.timeBaseNum;
-    decoderConfig.timeBaseDen = firstPacket.timeBaseDen;
-    decoderConfig.codecExtradata = firstPacket.codecExtradata;
+    decoderConfig.width = videoConfigPacket.width;
+    decoderConfig.height = videoConfigPacket.height;
+    decoderConfig.fpsNum = videoConfigPacket.fpsNum;
+    decoderConfig.fpsDen = videoConfigPacket.fpsDen;
+    decoderConfig.timeBaseNum = videoConfigPacket.timeBaseNum;
+    decoderConfig.timeBaseDen = videoConfigPacket.timeBaseDen;
+    decoderConfig.codecExtradata = videoConfigPacket.codecExtradata;
 
-    switch (static_cast<AVCodecID>(firstPacket.codecId)) {
+    switch (static_cast<AVCodecID>(videoConfigPacket.codecId)) {
         case AV_CODEC_ID_H264:
             decoderConfig.codec = decode::CodecKind::H264;
             break;
@@ -77,76 +89,79 @@ bool VideoIngestPipeline::Open(const std::string& channelId, std::string& outErr
         return false;
     }
 
-    // Keep the first packet for ReadFrame; Open only consumes it to discover
-    // the actual stream codec, dimensions and timestamp time base.
-    pendingPacket_ = std::move(firstPacket);
     opened_ = true;
     return true;
 #endif
 }
 
-bool VideoIngestPipeline::ReadFrame(decode::DecodedFrame& outFrame, std::string& outError) {
+bool VideoIngestPipeline::ReadNextMediaFrame(decode::DecodedFrame& videoFrame,
+                                                       decode::DecodedAudioFrame& audioFrame,
+                                                       bool& isAudio,
+                                                       std::string& outError) {
     outError.clear();
-    outFrame = {};
+    videoFrame = {};
+    audioFrame = {};
+    isAudio = false;
     if (!opened_) {
         outError = "Video ingest pipeline is not open.";
         return false;
     }
 
     for (;;) {
-        ingest::DemuxedVideoPacket packet;
-        if (pendingPacket_) {
-            packet = std::move(*pendingPacket_);
-            pendingPacket_.reset();
-        } else if (!demuxer_.ReadNextVideoPacket(packet, outError)) {
+        ingest::DemuxedPacket packet;
+        if (!pendingPackets_.empty()) {
+            packet = std::move(pendingPackets_.front());
+            pendingPackets_.pop_front();
+        } else if (!demuxer_.ReadNextPacket(packet, outError)) {
             return false;
         }
 
-        // Keep FFmpeg's AV_NOPTS_VALUE/negative timestamp semantics intact
-        // until the decoder maps unavailable output timestamps to zero.
-        const int64_t pts = packet.pts;
-        if (!decoder_.DecodePacket(packet.data.data(), packet.data.size(), pts, packet.dts, outFrame, outError)) {
+        if (auto* video = std::get_if<ingest::DemuxedVideoPacket>(&packet)) {
+            if (!decoder_.DecodePacket(video->data.data(), video->data.size(),
+                                       video->pts, video->dts, videoFrame, outError)) {
+                return false;
+            }
+            if (!videoFrame.pixels.empty()) return true;
+            continue;
+        }
+
+        auto& audio = std::get<ingest::DemuxedAudioPacket>(packet);
+        if (!audioDecoder_.GetStats().initialized) {
+            decode::AudioDecoderConfig config;
+            config.codecId = audio.codecId;
+            config.sampleRate = audio.sampleRate;
+            config.channels = audio.channels;
+            config.timeBaseNum = audio.timeBaseNum;
+            config.timeBaseDen = audio.timeBaseDen;
+            config.codecExtradata = audio.codecExtradata;
+            if (!audioDecoder_.Initialize(config, outError)) return false;
+        }
+        if (!audioDecoder_.DecodePacket(audio.data.data(), audio.data.size(),
+                                        audio.pts, audio.dts, audioFrame, outError)) {
             return false;
         }
-        if (!outFrame.pixels.empty()) {
+        if (audioFrame.sampleCount > 0 && !audioFrame.samples.empty()) {
+            isAudio = true;
             return true;
         }
     }
 }
 
-bool VideoIngestPipeline::ReadAudioFrame(decode::DecodedAudioFrame& outFrame, std::string& outError) {
-    outError.clear();
-    outFrame = {};
-    if (!opened_) {
-        outError = "Video ingest pipeline is not open.";
-        return false;
-    }
-
+bool VideoIngestPipeline::ReadFrame(decode::DecodedFrame& outFrame, std::string& outError) {
+    decode::DecodedAudioFrame audio;
+    bool isAudio = false;
     for (;;) {
-        ingest::DemuxedAudioPacket packet;
-        if (!demuxer_.ReadNextAudioPacket(packet, outError)) {
-            return false;
-        }
-        if (!audioDecoder_.GetStats().initialized) {
-            decode::AudioDecoderConfig config;
-            config.codecId = packet.codecId;
-            config.sampleRate = packet.sampleRate;
-            config.channels = packet.channels;
-            config.timeBaseNum = packet.timeBaseNum;
-            config.timeBaseDen = packet.timeBaseDen;
-            config.codecExtradata = packet.codecExtradata;
-            if (!audioDecoder_.Initialize(config, outError)) {
-                return false;
-            }
-        }
+        if (!ReadNextMediaFrame(outFrame, audio, isAudio, outError)) return false;
+        if (!isAudio) return true;
+    }
+}
 
-        if (!audioDecoder_.DecodePacket(packet.data.data(), packet.data.size(),
-                                        packet.pts, packet.dts, outFrame, outError)) {
-            return false;
-        }
-        if (outFrame.sampleCount > 0 && !outFrame.samples.empty()) {
-            return true;
-        }
+bool VideoIngestPipeline::ReadAudioFrame(decode::DecodedAudioFrame& outFrame, std::string& outError) {
+    decode::DecodedFrame video;
+    bool isAudio = false;
+    for (;;) {
+        if (!ReadNextMediaFrame(video, outFrame, isAudio, outError)) return false;
+        if (isAudio) return true;
     }
 }
 
@@ -154,7 +169,7 @@ void VideoIngestPipeline::Close() {
     decoder_.Shutdown();
     audioDecoder_.Shutdown();
     demuxer_.Close();
-    pendingPacket_.reset();
+    pendingPackets_.clear();
     channelId_.clear();
     opened_ = false;
 }
