@@ -13,7 +13,8 @@
       "features": [
         "avcodec",
         "avformat",
-        "swscale"
+        "swscale",
+        "swresample"
       ]
     }
   ]
