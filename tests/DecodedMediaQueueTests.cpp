@@ -1,51 +1,44 @@
 #include "pipeline/DecodedMediaQueue.hpp"
-
-#include <utility>
+#include <cstddef>
 
 int main() {
     using namespace playlink::decode;
-    playlink::pipeline::DecodedMediaQueue queue;
-
-    const auto makeVideo = [](int64_t pts) {
-        DecodedFrame frame;
-        frame.pixels = {1, 2, 3, 4};
-        frame.ptsSamples = pts;
-        return frame;
+    using playlink::pipeline::DecodedMediaQueue;
+    const auto video = [](int64_t pts, std::size_t bytes = 4) {
+        DecodedFrame f; f.pixels.resize(bytes, 1); f.ptsSamples = pts; return f;
     };
-    const auto makeAudio = [](int64_t pts) {
-        DecodedAudioFrame frame;
-        frame.samples = {0.1F, 0.2F, 0.3F, 0.4F};
-        frame.sampleCount = 2;
-        frame.ptsSamples = pts;
-        return frame;
+    const auto audio = [](int64_t pts, std::size_t samples = 4) {
+        DecodedAudioFrame f; f.samples.resize(samples, 0.1F);
+        f.sampleCount = static_cast<int>(samples / 2); f.ptsSamples = pts; return f;
     };
 
-    queue.PushVideo(makeVideo(100));
-    queue.PushAudio(makeAudio(200));
-    queue.PushVideo(makeVideo(300));
-    queue.PushAudio(makeAudio(400));
+    DecodedMediaQueue q;
+    if (!q.PushVideo(video(100)) || !q.PushAudio(audio(200)) ||
+        !q.PushVideo(video(300)) || !q.PushAudio(audio(400))) return 1;
+    if (q.Size() != 4 || q.QueuedBytes() != 48) return 2;
+    DecodedFrame v; DecodedAudioFrame a; bool isAudio = false;
+    if (!q.TryPop(v,a,isAudio) || isAudio || v.ptsSamples != 100) return 3;
+    if (!q.TryPop(v,a,isAudio) || !isAudio || a.ptsSamples != 200) return 4;
+    if (!q.TryPop(v,a,isAudio) || isAudio || v.ptsSamples != 300) return 5;
+    if (!q.TryPop(v,a,isAudio) || !isAudio || a.ptsSamples != 400) return 6;
+    if (!q.Empty() || q.QueuedBytes() != 0) return 7;
+    if (!q.PushVideo(DecodedFrame{}) || !q.PushAudio(DecodedAudioFrame{}) || !q.Empty()) return 8;
 
-    DecodedFrame video;
-    DecodedAudioFrame audio;
-    bool isAudio = false;
-
-    if (!queue.TryPop(video, audio, isAudio) || isAudio || video.ptsSamples != 100) return 1;
-    if (!queue.TryPop(video, audio, isAudio) || !isAudio || audio.ptsSamples != 200) return 2;
-    if (!queue.TryPop(video, audio, isAudio) || isAudio || video.ptsSamples != 300) return 3;
-    if (!queue.TryPop(video, audio, isAudio) || !isAudio || audio.ptsSamples != 400) return 4;
-    if (!queue.Empty()) return 5;
-
-    // Empty decoded results must not create phantom entries.
-    queue.PushVideo(DecodedFrame{});
-    queue.PushAudio(DecodedAudioFrame{});
-    if (!queue.Empty()) return 6;
-
-    // Clearing at reconnect must discard both media types.
-    queue.PushVideo(makeVideo(500));
-    queue.PushAudio(makeAudio(600));
-    queue.Clear();
-    if (!queue.Empty()) return 7;
-    if (queue.TryPop(video, audio, isAudio)) return 8;
-
+    DecodedMediaQueue itemLimited(1,64);
+    if (!itemLimited.PushVideo(video(500)) || itemLimited.PushAudio(audio(600))) return 9;
+    if (itemLimited.Size()!=1 || itemLimited.QueuedBytes()!=4) return 10;
+    DecodedMediaQueue byteLimited(8,8);
+    if (!byteLimited.PushVideo(video(700,8)) || byteLimited.PushVideo(video(800,1))) return 11;
+    if (byteLimited.Size()!=1 || byteLimited.QueuedBytes()!=8) return 12;
+    DecodedMediaQueue audioLimited(8,16);
+    if (!audioLimited.PushAudio(audio(900,4)) || audioLimited.PushAudio(audio(1000,1))) return 13;
+    if (audioLimited.QueuedBytes()!=16) return 14;
+    DecodedMediaQueue disabled(0,64);
+    if (disabled.PushVideo(video(1100))) return 15;
+    itemLimited.Clear();
+    if (!itemLimited.Empty() || itemLimited.QueuedBytes()!=0 ||
+        !itemLimited.PushAudio(audio(1200))) return 16;
+    q.PushVideo(video(1300)); q.PushAudio(audio(1400)); q.Clear();
+    if (!q.Empty() || q.QueuedBytes()!=0 || q.TryPop(v,a,isAudio)) return 17;
     return 0;
 }
