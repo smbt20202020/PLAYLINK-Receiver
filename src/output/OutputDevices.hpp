@@ -68,6 +68,12 @@ private:
     bool comNeedsUninitialize_ = false;
     BMDDisplayMode displayMode_ = bmdModeUnknown;
     bool videoOutputEnabled_ = false;
+    bool scheduledPlaybackStarted_ = false;
+    BMDTimeValue scheduleFrameDuration_ = 0;
+    BMDTimeScale scheduleTimeScale_ = 0;
+    BMDTimeValue nextDisplayTime_ = 0;
+    unsigned int scheduledFrameCount_ = 0;
+    IDeckLinkVideoOutputCallback* frameCompletionCallback_ = nullptr;
 #else
     void* deviceInstance_ = nullptr;
 #endif
