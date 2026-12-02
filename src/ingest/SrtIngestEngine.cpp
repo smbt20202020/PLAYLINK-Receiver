@@ -234,7 +234,8 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
             return 0;
         }
         outError = std::string("SRT receive error: ") + srt_getlasterror_str();
-        HandleConnectionLost(channelId, outError, outError);
+        const std::string reason = outError;
+        HandleConnectionLost(channelId, reason, outError);
         return -1;
     }
     if (received > 0) {
