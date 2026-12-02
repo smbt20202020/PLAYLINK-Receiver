@@ -35,7 +35,7 @@ int main() {
     // The byte limit permits an exact fit but rejects the next byte.
     CHECK(!StartupBufferWouldExceedLimits(1, 512, 512, 256, 1024));
     CHECK(StartupBufferWouldExceedLimits(1, 512, 513, 256, 1024));
-    CHECK(StartupBufferWouldExceedLimits(1, 1024, 0, 256, 1024));
+    CHECK(!StartupBufferWouldExceedLimits(1, 1024, 0, 256, 1024));
 
     // Invalid/overflowed accounting is rejected safely.
     CHECK(StartupBufferWouldExceedLimits(0, 0, 1, 0, 1024));
