@@ -1,0 +1,66 @@
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <string>
+#include <vector>
+
+#if defined(PLAYLINK_HAS_FFMPEG)
+struct AVCodecContext;
+struct AVFrame;
+struct SwrContext;
+#endif
+
+namespace playlink::decode {
+
+struct AudioDecoderConfig {
+    int codecId = 0;
+    int sampleRate = 48000;
+    int channels = 2;
+    int timeBaseNum = 1;
+    int timeBaseDen = 90000;
+    std::vector<uint8_t> codecExtradata;
+};
+
+struct DecodedAudioFrame {
+    // Planar float PCM: all samples for channel 0, then channel 1.
+    std::vector<float> samples;
+    int sampleRate = 48000;
+    int channels = 2;
+    int sampleCount = 0;
+    int64_t ptsSamples = 0;
+};
+
+struct AudioDecoderStats {
+    bool initialized = false;
+    uint64_t packetsConsumed = 0;
+    uint64_t framesDecoded = 0;
+    std::string lastError;
+};
+
+class AudioDecoder {
+public:
+    AudioDecoder() = default;
+    ~AudioDecoder();
+    AudioDecoder(const AudioDecoder&) = delete;
+    AudioDecoder& operator=(const AudioDecoder&) = delete;
+
+    bool Initialize(const AudioDecoderConfig& config, std::string& outError);
+    bool DecodePacket(const uint8_t* packetData, std::size_t packetSize,
+                      int64_t pts, int64_t dts,
+                      DecodedAudioFrame& outFrame, std::string& outError);
+    void Shutdown();
+    AudioDecoderStats GetStats() const { return stats_; }
+
+private:
+    AudioDecoderConfig config_;
+    AudioDecoderStats stats_;
+    std::deque<DecodedAudioFrame> decodedFrames_;
+#if defined(PLAYLINK_HAS_FFMPEG)
+    AVCodecContext* codecContext_ = nullptr;
+    AVFrame* frame_ = nullptr;
+    SwrContext* resampler_ = nullptr;
+#endif
+};
+
+} // namespace playlink::decode
