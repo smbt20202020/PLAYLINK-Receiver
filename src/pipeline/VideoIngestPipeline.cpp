@@ -108,17 +108,9 @@ bool VideoIngestPipeline::ReadNextMediaFrame(decode::DecodedFrame& videoFrame,
     }
 
     for (;;) {
-        // Drain every frame already emitted by either codec before reading
-        // another compressed packet. A single packet can produce multiple
-        // decoded frames, so do not let the per-decoder queues grow behind
-        // the one-frame-per-call API.
-        if (decoder_.TryPopDecodedFrame(videoFrame)) return true;
-        if (audioDecoder_.TryPopDecodedFrame(audioFrame)) {
-            if (audioFrame.sampleCount > 0 && !audioFrame.samples.empty()) {
-                isAudio = true;
-                return true;
-            }
-        }
+        // All output from the previous demux packet is collected into one
+        // FIFO so multi-frame output cannot starve the other media track.
+        if (pendingDecodedFrames_.TryPop(videoFrame, audioFrame, isAudio)) return true;
 
         ingest::DemuxedPacket packet;
         if (!pendingPackets_.empty()) {
@@ -130,10 +122,11 @@ bool VideoIngestPipeline::ReadNextMediaFrame(decode::DecodedFrame& videoFrame,
 
         if (auto* video = std::get_if<ingest::DemuxedVideoPacket>(&packet)) {
             if (!decoder_.DecodePacket(video->data.data(), video->data.size(),
-                                       video->pts, video->dts, videoFrame, outError)) {
-                return false;
-            }
-            if (!videoFrame.pixels.empty()) return true;
+                                       video->pts, video->dts, videoFrame, outError)) return false;
+            pendingDecodedFrames_.PushVideo(std::move(videoFrame));
+            while (decoder_.TryPopDecodedFrame(videoFrame))
+                pendingDecodedFrames_.PushVideo(std::move(videoFrame));
+            if (pendingDecodedFrames_.TryPop(videoFrame, audioFrame, isAudio)) return true;
             continue;
         }
 
@@ -149,13 +142,11 @@ bool VideoIngestPipeline::ReadNextMediaFrame(decode::DecodedFrame& videoFrame,
             if (!audioDecoder_.Initialize(config, outError)) return false;
         }
         if (!audioDecoder_.DecodePacket(audio.data.data(), audio.data.size(),
-                                        audio.pts, audio.dts, audioFrame, outError)) {
-            return false;
-        }
-        if (audioFrame.sampleCount > 0 && !audioFrame.samples.empty()) {
-            isAudio = true;
-            return true;
-        }
+                                        audio.pts, audio.dts, audioFrame, outError)) return false;
+        pendingDecodedFrames_.PushAudio(std::move(audioFrame));
+        while (audioDecoder_.TryPopDecodedFrame(audioFrame))
+            pendingDecodedFrames_.PushAudio(std::move(audioFrame));
+        if (pendingDecodedFrames_.TryPop(videoFrame, audioFrame, isAudio)) return true;
     }
 }
 
@@ -182,6 +173,7 @@ void VideoIngestPipeline::Close() {
     audioDecoder_.Shutdown();
     demuxer_.Close();
     pendingPackets_.clear();
+    pendingDecodedFrames_.Clear();
     channelId_.clear();
     opened_ = false;
 }

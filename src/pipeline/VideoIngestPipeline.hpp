@@ -2,6 +2,7 @@
 
 #include "decode/FrameDecoder.hpp"
 #include "decode/AudioDecoder.hpp"
+#include "pipeline/DecodedMediaQueue.hpp"
 #include "ingest/MpegTsDemuxer.hpp"
 #include "ingest/SrtIngestEngine.hpp"
 
@@ -41,6 +42,7 @@ private:
     decode::AudioDecoder audioDecoder_;
     std::string channelId_;
     std::deque<ingest::DemuxedPacket> pendingPackets_;
+    DecodedMediaQueue pendingDecodedFrames_;
     bool opened_ = false;
 };
 
