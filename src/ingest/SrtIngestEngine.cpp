@@ -68,8 +68,8 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
         outError = "Remote host is required in Caller mode.";
         return false;
     }
-    if (config.latencyMs < 0 || config.recvTimeoutMs < 0) {
-        outError = "SRT latency and receive timeout must not be negative.";
+    if (config.latencyMs < 0 || config.recvTimeoutMs < 0 || config.connectTimeoutMs <= 0) {
+        outError = "SRT latency and receive timeout must not be negative, and connect timeout must be positive.";
         return false;
     }
     if (config.streamId.size() > 512) {
@@ -352,6 +352,16 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
         listenerSocketHandle_ = sock;
         socketHandle_ = -1;
         return true;
+    }
+
+    const int connectTimeout = activeConfig_.connectTimeoutMs;
+    if (srt_setsockopt(sock, 0, SRTO_CONNTIMEO,
+                       &connectTimeout, sizeof(connectTimeout)) == SRT_ERROR) {
+        outError = std::string("Could not configure SRT connection timeout: ") +
+                   srt_getlasterror_str();
+        srt_close(sock);
+        freeaddrinfo(res);
+        return false;
     }
 
     statusCode = srt_connect(sock, res->ai_addr, static_cast<int>(res->ai_addrlen));
