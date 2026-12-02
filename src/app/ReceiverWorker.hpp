@@ -15,6 +15,8 @@ namespace playlink::app {
 struct ReceiverOutputConfig {
     bool ndiEnabled = false;
     std::string ndiName = "PLAYLINK Receiver";
+    bool sdiEnabled = false;
+    std::string sdiDevice;
 };
 
 class ReceiverWorker {
