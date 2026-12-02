@@ -419,25 +419,24 @@ void DeckLinkOutput::PumpScheduledFrames() {
     if (FAILED(deckLinkOutput_->GetBufferedVideoFrameCount(&bufferedFrames))) return;
 
     while (bufferedFrames < 3 && !pendingFrames_.empty()) {
+        if (nextDisplayTime_ > (std::numeric_limits<BMDTimeValue>::max)() - scheduleFrameDuration_) {
+            schedulerError_ = "DeckLink scheduled playback timeline reached its limit.";
+            break;
+        }
         IDeckLinkMutableVideoFrame* nextFrame = pendingFrames_.front();
         pendingFrames_.pop_front();
         const HRESULT hr = deckLinkOutput_->ScheduleVideoFrame(
             nextFrame, nextDisplayTime_, scheduleFrameDuration_, scheduleTimeScale_);
         if (FAILED(hr)) {
             nextFrame->Release();
-            stats_.lastError = "DeckLink could not schedule a queued video frame.";
+            schedulerError_ = "DeckLink could not schedule a queued video frame.";
             continue;
         }
 
         // Do not release a successfully scheduled frame here. DeckLink returns
         // it to ScheduledFrameCompleted, where its reference is released.
-        if (nextDisplayTime_ > (std::numeric_limits<BMDTimeValue>::max)() - scheduleFrameDuration_) {
-            stats_.lastError = "DeckLink scheduled playback timeline reached its limit.";
-            break;
-        }
         nextDisplayTime_ += scheduleFrameDuration_;
         ++scheduledFrameCount_;
-        ++stats_.framesSent;
         ++bufferedFrames;
     }
 
@@ -446,9 +445,9 @@ void DeckLinkOutput::PumpScheduledFrames() {
             deckLinkOutput_->StartScheduledPlayback(0, scheduleTimeScale_, 1.0);
         if (SUCCEEDED(startResult)) {
             scheduledPlaybackStarted_ = true;
-            stats_.lastError.clear();
+            schedulerError_.clear();
         } else {
-            stats_.lastError = "DeckLink could not start scheduled video playback.";
+            schedulerError_ = "DeckLink could not start scheduled video playback.";
         }
     }
 #endif
@@ -595,10 +594,15 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
         pendingFrames_.push_back(outputFrame);
     }
     PumpScheduledFrames();
-    if (!stats_.lastError.empty()) {
-        outError = stats_.lastError;
-        return false;
+    {
+        std::lock_guard<std::mutex> lock(scheduleMutex_);
+        if (!schedulerError_.empty()) {
+            outError = schedulerError_;
+            stats_.lastError = outError;
+            return false;
+        }
     }
+    ++stats_.framesSent;
     return true;
 #else
     outError = "DeckLink SDK support is not included in this build.";
@@ -655,6 +659,7 @@ void DeckLinkOutput::Close() {
     scheduleTimeScale_ = 0;
     nextDisplayTime_ = 0;
     scheduledFrameCount_ = 0;
+    schedulerError_.clear();
     if (comNeedsUninitialize_) {
         CoUninitialize();
         comNeedsUninitialize_ = false;
