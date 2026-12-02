@@ -371,6 +371,7 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
         Close();
         return false;
     }
+    shuttingDown_.store(false);
     stats_.active = true;
     stats_.lastError.clear();
     return true;
@@ -384,7 +385,7 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
 void DeckLinkOutput::PumpScheduledFrames() {
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
     std::lock_guard<std::mutex> lock(scheduleMutex_);
-    if (deckLinkOutput_ == nullptr || !videoOutputEnabled_) return;
+    if (shuttingDown_.load() || deckLinkOutput_ == nullptr || !videoOutputEnabled_) return;
 
     unsigned int bufferedFrames = 0;
     if (FAILED(deckLinkOutput_->GetBufferedVideoFrameCount(&bufferedFrames))) return;
@@ -427,8 +428,9 @@ void DeckLinkOutput::PumpScheduledFrames() {
 
 bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
     outError.clear();
+    stats_.lastError.clear();
 #if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
-    if (!stats_.active || deckLinkOutput_ == nullptr) {
+    if (shuttingDown_.load() || !stats_.active || deckLinkOutput_ == nullptr) {
         outError = "DeckLink output is not open.";
         stats_.lastError = outError;
         return false;
@@ -580,6 +582,9 @@ bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outErro
 void DeckLinkOutput::Close() {
     stats_.active = false;
 #if defined(PLAYLINK_HAS_DECKLINK)
+    shuttingDown_.store(true);
+#endif
+#if defined(PLAYLINK_HAS_DECKLINK)
     if (deckLinkOutput_ != nullptr) {
         if (scheduledPlaybackStarted_) {
             deckLinkOutput_->StopScheduledPlayback(0, nullptr,
@@ -590,6 +595,11 @@ void DeckLinkOutput::Close() {
             deckLinkOutput_->SetScheduledFrameCompletionCallback(nullptr);
             frameCompletionCallback_->Release();
             frameCompletionCallback_ = nullptr;
+        }
+        std::lock_guard<std::mutex> scheduleLock(scheduleMutex_);
+        while (!pendingFrames_.empty()) {
+            pendingFrames_.front()->Release();
+            pendingFrames_.pop_front();
         }
         if (videoOutputEnabled_) {
             deckLinkOutput_->DisableVideoOutput();
@@ -605,13 +615,6 @@ void DeckLinkOutput::Close() {
     if (deckLinkDevice_ != nullptr) {
         deckLinkDevice_->Release();
         deckLinkDevice_ = nullptr;
-    }
-    {
-        std::lock_guard<std::mutex> lock(scheduleMutex_);
-        while (!pendingFrames_.empty()) {
-            pendingFrames_.front()->Release();
-            pendingFrames_.pop_front();
-        }
     }
     scheduledPlaybackStarted_ = false;
     scheduleFrameDuration_ = 0;
