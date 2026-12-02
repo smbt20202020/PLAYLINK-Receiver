@@ -7,6 +7,7 @@
 #include <limits>
 #include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(PLAYLINK_HAS_FFMPEG)
@@ -73,6 +74,12 @@ public:
     bool Initialize(const DecoderConfig& config, std::string& outError);
     bool DecodePacket(const uint8_t* packetData, std::size_t packetSize, int64_t pts, int64_t dts,
                       DecodedFrame& outFrame, std::string& outError);
+    bool TryPopDecodedFrame(DecodedFrame& outFrame) {
+        if (decodedFrames_.empty()) return false;
+        outFrame = std::move(decodedFrames_.front());
+        decodedFrames_.pop_front();
+        return true;
+    }
     void Shutdown();
     DecoderStats GetStats() const { return stats_; }
 

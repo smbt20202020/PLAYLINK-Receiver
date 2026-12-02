@@ -108,6 +108,18 @@ bool VideoIngestPipeline::ReadNextMediaFrame(decode::DecodedFrame& videoFrame,
     }
 
     for (;;) {
+        // Drain every frame already emitted by either codec before reading
+        // another compressed packet. A single packet can produce multiple
+        // decoded frames, so do not let the per-decoder queues grow behind
+        // the one-frame-per-call API.
+        if (decoder_.TryPopDecodedFrame(videoFrame)) return true;
+        if (audioDecoder_.TryPopDecodedFrame(audioFrame)) {
+            if (audioFrame.sampleCount > 0 && !audioFrame.samples.empty()) {
+                isAudio = true;
+                return true;
+            }
+        }
+
         ingest::DemuxedPacket packet;
         if (!pendingPackets_.empty()) {
             packet = std::move(pendingPackets_.front());
