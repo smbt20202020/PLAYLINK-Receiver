@@ -33,8 +33,9 @@
 - GPU display output and audio output/synchronization are not implemented.
 
 ## Automated tests
-- A transport-independent reconnect backoff helper is covered by a dedicated CTest executable.
-- Tests verify exponential growth, the configured cap, minimum delay normalization, invalid attempt numbers and large attempt counts without requiring a live SRT endpoint.
+- A transport-independent reconnect backoff helper and pure SRT configuration validation are covered by dedicated CTest executables.
+- Reconnect tests verify exponential growth, the configured cap, minimum delay normalization, invalid attempt numbers and large attempt counts without requiring a live SRT endpoint.
+- SRT configuration tests cover channel/host requirements, port bounds, latency and timeout constraints, Stream ID length, passphrase length and encryption key length before socket creation.
 - The Windows CI workflow runs CTest after compiling the native application. Passing these unit tests does not replace Caller/Listener integration tests with real SRT peers.
 
 ## Build pipeline audit
