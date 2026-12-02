@@ -139,7 +139,13 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         access.LockToOperator();
 
         ingest::SrtIngestEngine ingestEngine(channels);
-        pipeline::VideoIngestPipeline pipeline(ingestEngine);
+        pipeline::VideoIngestPipeline pipeline(
+            [&ingestEngine, channelId = config.channelId](
+                uint8_t* buffer, int capacity, std::string& readError) {
+                return ingestEngine.PollPacket(
+                    channelId, reinterpret_cast<unsigned char*>(buffer),
+                    static_cast<std::size_t>(capacity), readError);
+            });
         std::string error;
         report("Starting SRT transport...");
         if (!ingestEngine.StartStream(config, error)) {

@@ -188,6 +188,26 @@ if(ENABLE_FFMPEG)
     endif()
 endif()
 
+if(PLAYLINK_ACTIVE_FFMPEG)
+    find_package(ZLIB REQUIRED)
+    add_executable(PlaylinkAvPipelineIntegrationTests
+        tests/AvPipelineIntegrationTests.cpp
+        src/ingest/MpegTsDemuxer.cpp
+        src/decode/FrameDecoder.cpp
+        src/decode/AudioDecoder.cpp
+        src/pipeline/VideoIngestPipeline.cpp)
+    target_include_directories(PlaylinkAvPipelineIntegrationTests PRIVATE
+        src ${FFMPEG_INCLUDE_DIR} ${SWSCALE_INCLUDE_DIR})
+    target_compile_definitions(PlaylinkAvPipelineIntegrationTests PRIVATE
+        PLAYLINK_HAS_FFMPEG
+        PLAYLINK_TEST_FIXTURE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/av_sync_fixture.ts.gz")
+    target_link_libraries(PlaylinkAvPipelineIntegrationTests PRIVATE
+        ${AVFORMAT_LIBRARY} ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY}
+        ${SWSCALE_LIBRARY} ${SWRESAMPLE_LIBRARY} ZLIB::ZLIB)
+    add_test(NAME PlaylinkAvPipelineIntegrationTests
+             COMMAND PlaylinkAvPipelineIntegrationTests)
+endif()
+
 if(ENABLE_NDI)
     find_path(NDI_INCLUDE_DIR Processing.NDI.Lib.h HINTS "${PLAYLINK_NDI_ROOT}/include")
     find_library(NDI_LIBRARY NAMES Processing.NDI.Lib.x64 Processing.NDI.Lib HINTS "${PLAYLINK_NDI_ROOT}/lib/x64" "${PLAYLINK_NDI_ROOT}/lib")

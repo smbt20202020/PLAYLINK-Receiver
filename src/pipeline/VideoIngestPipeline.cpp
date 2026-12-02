@@ -12,8 +12,8 @@ extern "C" {
 
 namespace playlink::pipeline {
 
-VideoIngestPipeline::VideoIngestPipeline(ingest::SrtIngestEngine& ingestEngine)
-    : ingestEngine_(ingestEngine) {}
+VideoIngestPipeline::VideoIngestPipeline(ingest::TransportReadCallback transportReader)
+    : transportReader_(std::move(transportReader)) {}
 
 VideoIngestPipeline::~VideoIngestPipeline() {
     Close();
@@ -32,14 +32,11 @@ bool VideoIngestPipeline::Open(const std::string& channelId, std::string& outErr
     outError = "FFmpeg support is required for the SRT video pipeline.";
     return false;
 #else
-    channelId_ = channelId;
-    if (!demuxer_.Open(
-            [this](uint8_t* buffer, int capacity, std::string& readError) {
-                return ingestEngine_.PollPacket(channelId_,
-                    reinterpret_cast<unsigned char*>(buffer),
-                    static_cast<std::size_t>(capacity), readError);
-            },
-            outError, std::move(cancelCallback))) {
+    if (!transportReader_) {
+        outError = "MPEG-TS transport reader callback is required.";
+        return false;
+    }
+    if (!demuxer_.Open(transportReader_, outError, std::move(cancelCallback))) {
         Close();
         return false;
     }
@@ -174,7 +171,6 @@ void VideoIngestPipeline::Close() {
     demuxer_.Close();
     pendingPackets_.clear();
     pendingDecodedFrames_.Clear();
-    channelId_.clear();
     opened_ = false;
 }
 

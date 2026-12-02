@@ -4,7 +4,6 @@
 #include "decode/AudioDecoder.hpp"
 #include "pipeline/DecodedMediaQueue.hpp"
 #include "ingest/MpegTsDemuxer.hpp"
-#include "ingest/SrtIngestEngine.hpp"
 
 #include <functional>
 #include <deque>
@@ -17,7 +16,7 @@ namespace playlink::pipeline {
 // Open/ReadFrame are worker-thread operations and must not run on the UI thread.
 class VideoIngestPipeline {
 public:
-    explicit VideoIngestPipeline(ingest::SrtIngestEngine& ingestEngine);
+    explicit VideoIngestPipeline(ingest::TransportReadCallback transportReader);
     ~VideoIngestPipeline();
 
     VideoIngestPipeline(const VideoIngestPipeline&) = delete;
@@ -36,11 +35,10 @@ public:
     bool HasAudioTrack() const { return demuxer_.HasAudioTrack(); }
 
 private:
-    ingest::SrtIngestEngine& ingestEngine_;
+    ingest::TransportReadCallback transportReader_;
     ingest::MpegTsDemuxer demuxer_;
     decode::FrameDecoder decoder_;
     decode::AudioDecoder audioDecoder_;
-    std::string channelId_;
     std::deque<ingest::DemuxedPacket> pendingPackets_;
     DecodedMediaQueue pendingDecodedFrames_;
     bool opened_ = false;

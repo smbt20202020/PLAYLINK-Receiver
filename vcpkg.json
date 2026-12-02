@@ -8,6 +8,9 @@
       "default-features": false
     },
     {
+      "name": "zlib"
+    },
+    {
       "name": "ffmpeg",
       "default-features": false,
       "features": [
