@@ -54,6 +54,9 @@ jobs:
       - name: Build native transport and decoder modules
         run: cmake --build build --config Release --parallel
 
+      - name: Run Automated Unit Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
       - name: Run Development Diagnostics
         run: .\build\Release\PlaylinkReceiverDiagnostics.exe
 
