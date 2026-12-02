@@ -6,7 +6,9 @@
 #include <vector>
 
 #if defined(PLAYLINK_HAS_FFMPEG)
+extern "C" {
 #include <libavutil/channel_layout.h>
+}
 struct AVCodecContext;
 struct AVFrame;
 struct SwrContext;
