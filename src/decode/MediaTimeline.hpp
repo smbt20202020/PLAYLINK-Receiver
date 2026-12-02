@@ -22,6 +22,15 @@ public:
 
     bool IsAnchored() const noexcept { return anchored_; }
 
+    // Establish a caller-selected shared A/V anchor after startup readiness.
+    bool SetAnchor(int64_t mediaAnchorSamples, int64_t monotonicAnchorNs) noexcept {
+        if (mediaAnchorSamples == kNoTimestamp) return false;
+        mediaAnchorSamples_ = mediaAnchorSamples;
+        monotonicAnchorNs_ = monotonicAnchorNs;
+        anchored_ = true;
+        return true;
+    }
+
     // Maps a decoded PTS (in 48 kHz samples) to an absolute monotonic deadline.
     // Missing PTS is rejected: callers must not invent timing from packet order.
     // Audio and video using the same PTS receive the same deadline.
