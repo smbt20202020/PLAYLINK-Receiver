@@ -76,6 +76,7 @@ private:
     IDeckLinkVideoOutputCallback* frameCompletionCallback_ = nullptr;
     std::deque<IDeckLinkMutableVideoFrame*> pendingFrames_;
     std::mutex scheduleMutex_;
+    std::atomic<bool> shuttingDown_{false};
     void PumpScheduledFrames();
 #else
     void* deviceInstance_ = nullptr;
