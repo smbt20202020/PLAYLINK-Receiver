@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <string>
 #include <vector>
@@ -32,6 +33,21 @@ struct DemuxedVideoPacket {
     std::vector<uint8_t> codecExtradata;
 };
 
+
+struct DemuxedAudioPacket {
+    std::vector<uint8_t> data;
+    int streamIndex = -1;
+    int codecId = 0;
+    int sampleRate = 0;
+    int channels = 0;
+    int64_t pts = 0;
+    int64_t dts = 0;
+    int64_t duration = 0;
+    int timeBaseNum = 0;
+    int timeBaseDen = 1;
+    std::vector<uint8_t> codecExtradata;
+};
+
 class MpegTsDemuxer {
 public:
     MpegTsDemuxer() = default;
@@ -42,6 +58,7 @@ public:
     bool Open(TransportReadCallback reader, std::string& outError,
               CancelCallback cancelCallback = {});
     bool ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::string& outError);
+    bool ReadNextAudioPacket(DemuxedAudioPacket& outPacket, std::string& outError);
     void Close();
     bool IsOpen() const { return opened_; }
 
@@ -57,8 +74,12 @@ private:
     CancelCallback cancelCallback_;
     std::string callbackError_;
     int videoStreamIndex_ = -1;
+    int audioStreamIndex_ = -1;
+    std::deque<DemuxedVideoPacket> pendingVideoPackets_;
+    std::deque<DemuxedAudioPacket> pendingAudioPackets_;
     bool opened_ = false;
     bool codecConfigDelivered_ = false;
+    bool audioCodecConfigDelivered_ = false;
 };
 
 } // namespace playlink::ingest
