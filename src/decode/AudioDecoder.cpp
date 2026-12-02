@@ -110,10 +110,10 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
         return false;
     }
 #if defined(PLAYLINK_HAS_FFMPEG)
-    // Retain the most recent packet timestamp as a fallback for decoders that
-    // do not populate frame timestamps. The fallback is updated only after
-    // draining frames from the previous packet.
-    int64_t fallbackPacketPts = AV_NOPTS_VALUE;
+    // Keep the last accepted packet timestamp across calls. Some codecs emit
+    // delayed frames during the next packet's pre-send drain and omit frame
+    // timestamps; using a function-local fallback loses the originating
+    // packet timestamp in that case.
     const auto drainFrames = [&]() -> bool {
         for (;;) {
             const int result = avcodec_receive_frame(codecContext_, frame_);
@@ -193,7 +193,7 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.sampleCount = converted;
             int64_t framePts = frame_->best_effort_timestamp;
             if (framePts == AV_NOPTS_VALUE) framePts = frame_->pts;
-            if (framePts == AV_NOPTS_VALUE) framePts = fallbackPacketPts;
+            if (framePts == AV_NOPTS_VALUE && hasAcceptedPacketPts_) framePts = lastAcceptedPacketPts_;
             decoded.ptsSamples = framePts == AV_NOPTS_VALUE
                 ? 0 : av_rescale_q(framePts, codecContext_->pkt_timebase, AVRational{1, 48000});
             if (converted > 0) {
@@ -236,7 +236,10 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
         stats_.lastError = outError;
         return false;
     }
-    fallbackPacketPts = pts;
+    if (pts != AV_NOPTS_VALUE) {
+        lastAcceptedPacketPts_ = pts;
+        hasAcceptedPacketPts_ = true;
+    }
     ++stats_.packetsConsumed;
     if (!drainFrames()) return false;
     if (!decodedFrames_.empty()) {
@@ -265,6 +268,8 @@ void AudioDecoder::Shutdown() {
     if (codecContext_) avcodec_free_context(&codecContext_);
 #endif
     decodedFrames_.clear();
+    lastAcceptedPacketPts_ = 0;
+    hasAcceptedPacketPts_ = false;
     stats_.initialized = false;
 }
 
