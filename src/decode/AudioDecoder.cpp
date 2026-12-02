@@ -110,6 +110,10 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
         return false;
     }
 #if defined(PLAYLINK_HAS_FFMPEG)
+    // Retain the most recent packet timestamp as a fallback for decoders that
+    // do not populate frame timestamps. The fallback is updated only after
+    // draining frames from the previous packet.
+    int64_t fallbackPacketPts = AV_NOPTS_VALUE;
     const auto drainFrames = [&]() -> bool {
         for (;;) {
             const int result = avcodec_receive_frame(codecContext_, frame_);
@@ -189,6 +193,7 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.sampleCount = converted;
             int64_t framePts = frame_->best_effort_timestamp;
             if (framePts == AV_NOPTS_VALUE) framePts = frame_->pts;
+            if (framePts == AV_NOPTS_VALUE) framePts = fallbackPacketPts;
             decoded.ptsSamples = framePts == AV_NOPTS_VALUE
                 ? 0 : av_rescale_q(framePts, codecContext_->pkt_timebase, AVRational{1, 48000});
             if (converted > 0) {
@@ -221,6 +226,7 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
     std::memcpy(packet->data, packetData, packetSize);
     packet->pts = pts;
     packet->dts = dts;
+    fallbackPacketPts = pts;
     int sendResult = avcodec_send_packet(codecContext_, packet);
     if (sendResult == AVERROR(EAGAIN) && drainFrames()) {
         sendResult = avcodec_send_packet(codecContext_, packet);
