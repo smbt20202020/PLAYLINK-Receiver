@@ -336,11 +336,13 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
 
 bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
     outError.clear();
+#if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
     if (!stats_.active || deckLinkOutput_ == nullptr) {
         outError = "DeckLink output is not open.";
         stats_.lastError = outError;
         return false;
     }
+#endif
     if (frame.data == nullptr || frame.width <= 0 || frame.height <= 0 ||
         frame.fpsNum <= 0 || frame.fpsDen <= 0) {
         outError = "DeckLink frame dimensions, rate, or buffer are invalid.";
