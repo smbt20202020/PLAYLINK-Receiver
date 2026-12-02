@@ -253,6 +253,9 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
 void AudioDecoder::Shutdown() {
 #if defined(PLAYLINK_HAS_FFMPEG)
     if (resampler_) swr_free(&resampler_);
+    av_channel_layout_uninit(&resamplerInputLayout_);
+    resamplerInputRate_ = 0;
+    resamplerInputFormat_ = -1;
     if (frame_) av_frame_free(&frame_);
     if (codecContext_) avcodec_free_context(&codecContext_);
 #endif
