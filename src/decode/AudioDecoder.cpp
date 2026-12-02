@@ -226,7 +226,6 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
     std::memcpy(packet->data, packetData, packetSize);
     packet->pts = pts;
     packet->dts = dts;
-    fallbackPacketPts = pts;
     int sendResult = avcodec_send_packet(codecContext_, packet);
     if (sendResult == AVERROR(EAGAIN) && drainFrames()) {
         sendResult = avcodec_send_packet(codecContext_, packet);
@@ -237,6 +236,7 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
         stats_.lastError = outError;
         return false;
     }
+    fallbackPacketPts = pts;
     ++stats_.packetsConsumed;
     if (!drainFrames()) return false;
     if (!decodedFrames_.empty()) {
