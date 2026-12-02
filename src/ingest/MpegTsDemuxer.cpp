@@ -91,9 +91,11 @@ bool MpegTsDemuxer::Open(TransportReadCallback reader, std::string& outError,
     }
 
     for (unsigned int i = 0; i < formatContext_->nb_streams; ++i) {
-        if (formatContext_->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+        const auto mediaType = formatContext_->streams[i]->codecpar->codec_type;
+        if (mediaType == AVMEDIA_TYPE_VIDEO && videoStreamIndex_ < 0) {
             videoStreamIndex_ = static_cast<int>(i);
-            break;
+        } else if (mediaType == AVMEDIA_TYPE_AUDIO && audioStreamIndex_ < 0) {
+            audioStreamIndex_ = static_cast<int>(i);
         }
     }
     if (videoStreamIndex_ < 0) {
@@ -125,17 +127,19 @@ bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::stri
         outError = "MPEG-TS demuxer is not open.";
         return false;
     }
+    if (!pendingVideoPackets_.empty()) {
+        outPacket = std::move(pendingVideoPackets_.front());
+        pendingVideoPackets_.pop_front();
+        return true;
+    }
 
     for (;;) {
         const int result = av_read_frame(formatContext_, packet_);
         if (result < 0) {
-            if (!callbackError_.empty()) {
-                outError = callbackError_;
-            } else if (result == AVERROR(EAGAIN)) {
-                outError = "No SRT transport data is available yet.";
-            } else if (result == AVERROR_EOF) {
-                outError = "The MPEG-TS input has ended.";
-            } else {
+            if (!callbackError_.empty()) outError = callbackError_;
+            else if (result == AVERROR(EAGAIN)) outError = "No SRT transport data is available yet.";
+            else if (result == AVERROR_EOF) outError = "The MPEG-TS input has ended.";
+            else {
                 char errorBuffer[AV_ERROR_MAX_STRING_SIZE]{};
                 av_strerror(result, errorBuffer, sizeof(errorBuffer));
                 outError = std::string("MPEG-TS demux error: ") + errorBuffer;
@@ -170,6 +174,120 @@ bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::stri
             av_packet_unref(packet_);
             return true;
         }
+
+        if (packet_->stream_index == audioStreamIndex_ && audioStreamIndex_ >= 0) {
+            const AVStream* stream = formatContext_->streams[audioStreamIndex_];
+            const AVCodecParameters* parameters = stream->codecpar;
+            DemuxedAudioPacket audio;
+            audio.data.assign(packet_->data, packet_->data + packet_->size);
+            audio.streamIndex = packet_->stream_index;
+            audio.codecId = parameters->codec_id;
+            audio.sampleRate = parameters->sample_rate;
+            audio.channels = parameters->ch_layout.nb_channels;
+            audio.pts = packet_->pts;
+            audio.dts = packet_->dts;
+            audio.duration = packet_->duration;
+            audio.timeBaseNum = stream->time_base.num;
+            audio.timeBaseDen = stream->time_base.den;
+            if (!audioCodecConfigDelivered_ && parameters->extradata && parameters->extradata_size > 0) {
+                audio.codecExtradata.assign(parameters->extradata,
+                    parameters->extradata + parameters->extradata_size);
+                audioCodecConfigDelivered_ = true;
+            }
+            if (pendingAudioPackets_.size() >= 64) pendingAudioPackets_.pop_front();
+            pendingAudioPackets_.push_back(std::move(audio));
+        }
+        av_packet_unref(packet_);
+    }
+#else
+    (void)outPacket;
+    outError = "FFmpeg support is not enabled in this build.";
+    return false;
+#endif
+}
+
+bool MpegTsDemuxer::ReadNextAudioPacket(DemuxedAudioPacket& outPacket, std::string& outError) {
+    outError.clear();
+    outPacket = {};
+#if defined(PLAYLINK_HAS_FFMPEG)
+    if (!opened_ || !formatContext_ || !packet_) {
+        outError = "MPEG-TS demuxer is not open.";
+        return false;
+    }
+    if (audioStreamIndex_ < 0) {
+        outError = "The MPEG-TS stream does not contain an audio track.";
+        return false;
+    }
+    if (!pendingAudioPackets_.empty()) {
+        outPacket = std::move(pendingAudioPackets_.front());
+        pendingAudioPackets_.pop_front();
+        return true;
+    }
+
+    for (;;) {
+        const int result = av_read_frame(formatContext_, packet_);
+        if (result < 0) {
+            if (!callbackError_.empty()) outError = callbackError_;
+            else if (result == AVERROR(EAGAIN)) outError = "No SRT transport data is available yet.";
+            else if (result == AVERROR_EOF) outError = "The MPEG-TS input has ended.";
+            else {
+                char errorBuffer[AV_ERROR_MAX_STRING_SIZE]{};
+                av_strerror(result, errorBuffer, sizeof(errorBuffer));
+                outError = std::string("MPEG-TS demux error: ") + errorBuffer;
+            }
+            return false;
+        }
+
+        if (packet_->stream_index == audioStreamIndex_) {
+            const AVStream* stream = formatContext_->streams[audioStreamIndex_];
+            const AVCodecParameters* parameters = stream->codecpar;
+            outPacket.data.assign(packet_->data, packet_->data + packet_->size);
+            outPacket.streamIndex = packet_->stream_index;
+            outPacket.codecId = parameters->codec_id;
+            outPacket.sampleRate = parameters->sample_rate;
+            outPacket.channels = parameters->ch_layout.nb_channels;
+            outPacket.pts = packet_->pts;
+            outPacket.dts = packet_->dts;
+            outPacket.duration = packet_->duration;
+            outPacket.timeBaseNum = stream->time_base.num;
+            outPacket.timeBaseDen = stream->time_base.den;
+            if (!audioCodecConfigDelivered_ && parameters->extradata && parameters->extradata_size > 0) {
+                outPacket.codecExtradata.assign(parameters->extradata,
+                    parameters->extradata + parameters->extradata_size);
+                audioCodecConfigDelivered_ = true;
+            }
+            av_packet_unref(packet_);
+            return true;
+        }
+
+        if (packet_->stream_index == videoStreamIndex_) {
+            const AVStream* stream = formatContext_->streams[videoStreamIndex_];
+            const AVCodecParameters* parameters = stream->codecpar;
+            DemuxedVideoPacket video;
+            video.data.assign(packet_->data, packet_->data + packet_->size);
+            video.streamIndex = packet_->stream_index;
+            video.width = parameters->width;
+            video.height = parameters->height;
+            video.codecId = parameters->codec_id;
+            video.pts = packet_->pts;
+            video.dts = packet_->dts;
+            video.duration = packet_->duration;
+            video.timeBaseNum = stream->time_base.num;
+            video.timeBaseDen = stream->time_base.den;
+            const AVRational frameRate = stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0
+                ? stream->avg_frame_rate : stream->r_frame_rate;
+            if (frameRate.num > 0 && frameRate.den > 0) {
+                video.fpsNum = frameRate.num;
+                video.fpsDen = frameRate.den;
+            }
+            if (!codecConfigDelivered_ && parameters->extradata && parameters->extradata_size > 0) {
+                video.codecExtradata.assign(parameters->extradata,
+                    parameters->extradata + parameters->extradata_size);
+                codecConfigDelivered_ = true;
+            }
+            if (pendingVideoPackets_.size() >= 64) pendingVideoPackets_.pop_front();
+            pendingVideoPackets_.push_back(std::move(video));
+        }
         av_packet_unref(packet_);
     }
 #else
@@ -199,7 +317,11 @@ void MpegTsDemuxer::Close() {
     cancelCallback_ = {};
     callbackError_.clear();
     videoStreamIndex_ = -1;
+    audioStreamIndex_ = -1;
+    pendingVideoPackets_.clear();
+    pendingAudioPackets_.clear();
     codecConfigDelivered_ = false;
+    audioCodecConfigDelivered_ = false;
     opened_ = false;
 }
 
