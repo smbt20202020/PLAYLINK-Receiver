@@ -22,6 +22,11 @@ inline bool ValidateSrtIngestConfig(const SrtIngestConfig& config,
         outError = "Remote host is required in Caller mode.";
         return false;
     }
+    if (config.reconnect.baseDelayMs < 0 || config.reconnect.maxDelayMs < 0 ||
+        config.reconnect.maxAttempts < 0) {
+        outError = "Reconnect delays and attempt limit cannot be negative.";
+        return false;
+    }
     if (config.latencyMs < 0 || config.recvTimeoutMs < 0 ||
         config.connectTimeoutMs <= 0) {
         outError = "SRT latency and receive timeout must not be negative, and connect timeout must be positive.";
