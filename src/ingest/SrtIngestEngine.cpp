@@ -291,11 +291,16 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
     }
 
     const int latency = activeConfig_.latencyMs;
-    srt_setsockopt(sock, 0, SRTO_RCVLATENCY, &latency, sizeof(latency));
-    srt_setsockopt(sock, 0, SRTO_PEERLATENCY, &latency, sizeof(latency));
-
     const int rcvTimeout = activeConfig_.recvTimeoutMs;
-    srt_setsockopt(sock, 0, SRTO_RCVTIMEO, &rcvTimeout, sizeof(rcvTimeout));
+    if (srt_setsockopt(sock, 0, SRTO_RCVLATENCY, &latency, sizeof(latency)) == SRT_ERROR ||
+        srt_setsockopt(sock, 0, SRTO_PEERLATENCY, &latency, sizeof(latency)) == SRT_ERROR ||
+        srt_setsockopt(sock, 0, SRTO_RCVTIMEO, &rcvTimeout, sizeof(rcvTimeout)) == SRT_ERROR) {
+        outError = std::string("Could not configure SRT latency or receive timeout: ") +
+                   srt_getlasterror_str();
+        srt_close(sock);
+        freeaddrinfo(res);
+        return false;
+    }
 
     // Keep receive polling non-blocking in both Caller and Listener modes.
     // The demuxer owns its bounded wait/retry policy on the ingest worker.
