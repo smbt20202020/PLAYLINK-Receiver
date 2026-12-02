@@ -265,6 +265,7 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
     if (FAILED(hr) || iterator == nullptr) {
         outError = "Failed to instantiate DeckLink iterator (check Desktop Video driver).";
         stats_.lastError = outError;
+        Close();
         return false;
     }
 
