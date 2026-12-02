@@ -137,8 +137,16 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
                 resamplerInputRate_ != frame_->sample_rate ||
                 resamplerInputFormat_ != static_cast<int>(inputFormat) ||
                 av_channel_layout_compare(&resamplerInputLayout_, inputLayout) != 0;
+            if (resampler_ && resamplerChanged) {
+                // Do not silently discard samples buffered by the previous
+                // resampler configuration. The caller must reconnect and
+                // establish a fresh A/V timeline for a format change.
+                outError = "Audio sample format changed during reception; reconnect is required to preserve timing.";
+                stats_.lastError = outError;
+                av_frame_unref(frame_);
+                return false;
+            }
             if (resamplerChanged) {
-                if (resampler_) swr_free(&resampler_);
                 av_channel_layout_uninit(&resamplerInputLayout_);
                 if (av_channel_layout_copy(&resamplerInputLayout_, inputLayout) < 0) {
                     outError = "Could not copy decoded audio channel layout.";
