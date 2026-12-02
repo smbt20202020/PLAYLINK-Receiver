@@ -112,10 +112,6 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
         return false;
     }
 #if defined(PLAYLINK_HAS_FFMPEG)
-    // Keep the last accepted packet timestamp across calls. Some codecs emit
-    // delayed frames during the next packet's pre-send drain and omit frame
-    // timestamps; using a function-local fallback loses the originating
-    // packet timestamp in that case.
     const auto drainFrames = [&]() -> bool {
         for (;;) {
             const int result = avcodec_receive_frame(codecContext_, frame_);
@@ -200,8 +196,7 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.channels = 2;
             decoded.sampleCount = converted;
             const int64_t framePts = ResolveDecodedTimestamp(
-                frame_->best_effort_timestamp, frame_->pts,
-                lastAcceptedPacketPts_, hasAcceptedPacketPts_);
+                frame_->best_effort_timestamp, frame_->pts);
             decoded.ptsSamples = framePts == AV_NOPTS_VALUE
                 ? (std::numeric_limits<int64_t>::min)()
                 : av_rescale_q(framePts, codecContext_->pkt_timebase, AVRational{1, 48000});
@@ -245,10 +240,6 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
         stats_.lastError = outError;
         return false;
     }
-    if (pts != AV_NOPTS_VALUE) {
-        lastAcceptedPacketPts_ = pts;
-        hasAcceptedPacketPts_ = true;
-    }
     ++stats_.packetsConsumed;
     if (!drainFrames()) return false;
     if (!decodedFrames_.empty()) {
@@ -277,8 +268,6 @@ void AudioDecoder::Shutdown() {
     if (codecContext_) avcodec_free_context(&codecContext_);
 #endif
     decodedFrames_.clear();
-    lastAcceptedPacketPts_ = 0;
-    hasAcceptedPacketPts_ = false;
     stats_.initialized = false;
 }
 

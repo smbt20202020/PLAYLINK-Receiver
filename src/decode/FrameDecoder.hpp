@@ -78,10 +78,6 @@ public:
 
 private:
     DecoderConfig config_;
-    // Retain the timestamp of the last accepted packet for delayed frames
-    // whose decoder output does not carry its own presentation timestamp.
-    int64_t lastAcceptedPacketPts_ = 0;
-    bool hasAcceptedPacketPts_ = false;
     DecoderStats stats_;
     std::deque<DecodedFrame> decodedFrames_;
 #if defined(PLAYLINK_HAS_FFMPEG)

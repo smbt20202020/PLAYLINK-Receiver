@@ -194,8 +194,7 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.fpsNum = config_.fpsNum;
             decoded.fpsDen = config_.fpsDen;
             const int64_t decodedPts = ResolveDecodedTimestamp(
-                frame_->best_effort_timestamp, frame_->pts,
-                lastAcceptedPacketPts_, hasAcceptedPacketPts_);
+                frame_->best_effort_timestamp, frame_->pts);
             decoded.pts = decodedPts < 0 ? 0 : static_cast<uint64_t>(decodedPts);
             decoded.ptsSamples = decodedPts == AV_NOPTS_VALUE
                 ? (std::numeric_limits<int64_t>::min)()
@@ -249,10 +248,6 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
     }
 
     ++stats_.packetsConsumed;
-    if (pts != AV_NOPTS_VALUE) {
-        lastAcceptedPacketPts_ = pts;
-        hasAcceptedPacketPts_ = true;
-    }
     if (!drainFrames()) {
         return false;
     }
@@ -288,8 +283,6 @@ void FrameDecoder::Shutdown() {
     if (codecContext_) avcodec_free_context(&codecContext_);
 #endif
     decodedFrames_.clear();
-    lastAcceptedPacketPts_ = 0;
-    hasAcceptedPacketPts_ = false;
     stats_.initialized = false;
     stats_.hardwareAccelActive = false;
 }
