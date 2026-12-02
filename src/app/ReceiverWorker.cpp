@@ -127,7 +127,9 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
 
         report("Video stream detected; decoding is active.");
         output::NdiOutput ndiOutput;
+        output::DeckLinkOutput deckLinkOutput;
         bool ndiActive = false;
+        bool sdiActive = false;
         if (outputConfig.ndiEnabled) {
             std::string ndiError;
             if (ndiOutput.Open(outputConfig.ndiName, ndiError)) {
@@ -135,6 +137,15 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                 report("NDI output active: " + outputConfig.ndiName);
             } else {
                 report("NDI output unavailable: " + ndiError);
+            }
+        }
+        if (outputConfig.sdiEnabled) {
+            std::string sdiError;
+            if (deckLinkOutput.Open(outputConfig.sdiDevice, sdiError)) {
+                sdiActive = true;
+                report("DeckLink SDI device opened: " + outputConfig.sdiDevice);
+            } else {
+                report("DeckLink SDI output unavailable: " + sdiError);
             }
         }
         while (!stopRequested_.load()) {
@@ -149,6 +160,14 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                             report("NDI output stopped: " + ndiError);
                             ndiOutput.Close();
                             ndiActive = false;
+                        }
+                    }
+                    if (sdiActive) {
+                        std::string sdiError;
+                        if (!deckLinkOutput.SendFrame(frame.AsView(), sdiError)) {
+                            report("DeckLink SDI output stopped: " + sdiError);
+                            deckLinkOutput.Close();
+                            sdiActive = false;
                         }
                     }
                 }
@@ -221,6 +240,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         }
 
         ndiOutput.Close();
+        deckLinkOutput.Close();
         pipeline.Close();
         std::string stopError;
         ingestEngine.StopStream(config.channelId, stopError);
