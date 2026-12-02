@@ -38,6 +38,8 @@ set(INGEST_SOURCES
 set(DECODE_SOURCES
     src/decode/FrameDecoder.hpp
     src/decode/FrameDecoder.cpp
+    src/decode/AudioDecoder.hpp
+    src/decode/AudioDecoder.cpp
 )
 
 set(PIPELINE_SOURCES
@@ -130,12 +132,13 @@ if(ENABLE_FFMPEG)
     find_library(AVFORMAT_LIBRARY NAMES avformat HINTS "${PLAYLINK_FFMPEG_ROOT}/lib")
     find_library(AVUTIL_LIBRARY NAMES avutil HINTS "${PLAYLINK_FFMPEG_ROOT}/lib")
     find_library(SWSCALE_LIBRARY NAMES swscale HINTS "${PLAYLINK_FFMPEG_ROOT}/lib")
+    find_library(SWRESAMPLE_LIBRARY NAMES swresample HINTS "${PLAYLINK_FFMPEG_ROOT}/lib")
     find_path(SWSCALE_INCLUDE_DIR libswscale/swscale.h HINTS "${PLAYLINK_FFMPEG_ROOT}/include")
-    if(FFMPEG_INCLUDE_DIR AND SWSCALE_INCLUDE_DIR AND AVCODEC_LIBRARY AND AVFORMAT_LIBRARY AND AVUTIL_LIBRARY AND SWSCALE_LIBRARY)
+    if(FFMPEG_INCLUDE_DIR AND SWSCALE_INCLUDE_DIR AND AVCODEC_LIBRARY AND AVFORMAT_LIBRARY AND AVUTIL_LIBRARY AND SWSCALE_LIBRARY AND SWRESAMPLE_LIBRARY)
         set(PLAYLINK_ACTIVE_FFMPEG ON)
         target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_HAS_FFMPEG)
         target_include_directories(PlaylinkReceiver PRIVATE ${FFMPEG_INCLUDE_DIR} ${SWSCALE_INCLUDE_DIR})
-        target_link_libraries(PlaylinkReceiver PRIVATE ${AVFORMAT_LIBRARY} ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY} ${SWSCALE_LIBRARY})
+        target_link_libraries(PlaylinkReceiver PRIVATE ${AVFORMAT_LIBRARY} ${AVCODEC_LIBRARY} ${AVUTIL_LIBRARY} ${SWSCALE_LIBRARY} ${SWRESAMPLE_LIBRARY})
     else()
         message(FATAL_ERROR "ENABLE_FFMPEG is ON, but FFmpeg headers/libraries were not found. Check the vcpkg FFmpeg installation and CMake search paths.")
     endif()
