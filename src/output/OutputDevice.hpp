@@ -20,6 +20,7 @@ struct VideoFrameView {
     int fpsNum = 60;
     int fpsDen = 1;
     uint64_t pts = 0;
+    int64_t ptsSamples = 0;
 };
 
 struct OutputStats {
