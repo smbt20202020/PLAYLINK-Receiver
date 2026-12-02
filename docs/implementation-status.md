@@ -32,6 +32,11 @@
 - Do not treat SDI output as production-ready until the SDK-enabled build and physical hardware tests pass.
 - GPU display output and audio output/synchronization are not implemented.
 
+## Automated tests
+- A transport-independent reconnect backoff helper is covered by a dedicated CTest executable.
+- Tests verify exponential growth, the configured cap, minimum delay normalization, invalid attempt numbers and large attempt counts without requiring a live SRT endpoint.
+- The Windows CI workflow runs CTest after compiling the native application. Passing these unit tests does not replace Caller/Listener integration tests with real SRT peers.
+
 ## Build pipeline audit
 - The Windows GitHub Actions workflow builds the GUI executable and a separate console diagnostics executable, runs diagnostics, stages FFmpeg/vcpkg runtime DLLs and licence notices, compiles the Inno Setup installer, and uploads a development artifact.
 - Successful runs verified the Windows GUI executable, diagnostics executable and installer artifact. This is build evidence only; the installer has not yet been validated on a clean Windows installation.
