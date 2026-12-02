@@ -114,8 +114,45 @@ bool VideoIngestPipeline::ReadFrame(decode::DecodedFrame& outFrame, std::string&
     }
 }
 
+bool VideoIngestPipeline::ReadAudioFrame(decode::DecodedAudioFrame& outFrame, std::string& outError) {
+    outError.clear();
+    outFrame = {};
+    if (!opened_) {
+        outError = "Video ingest pipeline is not open.";
+        return false;
+    }
+
+    for (;;) {
+        ingest::DemuxedAudioPacket packet;
+        if (!demuxer_.ReadNextAudioPacket(packet, outError)) {
+            return false;
+        }
+        if (!audioDecoder_.GetStats().initialized) {
+            decode::AudioDecoderConfig config;
+            config.codecId = packet.codecId;
+            config.sampleRate = packet.sampleRate;
+            config.channels = packet.channels;
+            config.timeBaseNum = packet.timeBaseNum;
+            config.timeBaseDen = packet.timeBaseDen;
+            config.codecExtradata = packet.codecExtradata;
+            if (!audioDecoder_.Initialize(config, outError)) {
+                return false;
+            }
+        }
+
+        if (!audioDecoder_.DecodePacket(packet.data.data(), packet.data.size(),
+                                        packet.pts, packet.dts, outFrame, outError)) {
+            return false;
+        }
+        if (outFrame.sampleCount > 0 && !outFrame.samples.empty()) {
+            return true;
+        }
+    }
+}
+
 void VideoIngestPipeline::Close() {
     decoder_.Shutdown();
+    audioDecoder_.Shutdown();
     demuxer_.Close();
     pendingPacket_.reset();
     channelId_.clear();
