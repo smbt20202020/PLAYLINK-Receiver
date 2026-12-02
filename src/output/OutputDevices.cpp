@@ -324,25 +324,142 @@ bool DeckLinkOutput::Open(const std::string& targetId, std::string& outError) {
         Close();
         return false;
     }
-#endif
-
-    outError = "DeckLink frame scheduling is not implemented; refusing to report an active output.";
+    stats_.active = true;
+    stats_.lastError.clear();
+    return true;
+#else
+    outError = "DeckLink SDK support is not included in this build.";
     stats_.lastError = outError;
-    Close();
     return false;
+#endif
 }
 
 bool DeckLinkOutput::SendFrame(const VideoFrameView& frame, std::string& outError) {
-    (void)frame;
-    outError = "DeckLink frame scheduling is not implemented.";
+    outError.clear();
+    if (!stats_.active || deckLinkOutput_ == nullptr) {
+        outError = "DeckLink output is not open.";
+        stats_.lastError = outError;
+        return false;
+    }
+    if (frame.data == nullptr || frame.width <= 0 || frame.height <= 0 ||
+        frame.fpsNum <= 0 || frame.fpsDen <= 0) {
+        outError = "DeckLink frame dimensions, rate, or buffer are invalid.";
+        stats_.lastError = outError;
+        return false;
+    }
+    const std::size_t width = static_cast<std::size_t>(frame.width);
+    const std::size_t height = static_cast<std::size_t>(frame.height);
+    const std::size_t maxSize = (std::numeric_limits<std::size_t>::max)();
+    if (height > maxSize / width || width * height > maxSize / 4 ||
+        frame.sizeBytes < width * height * 4 ||
+        frame.width > (std::numeric_limits<int>::max)() / 4) {
+        outError = "DeckLink BGRA frame buffer size is invalid.";
+        stats_.lastError = outError;
+        return false;
+    }
+
+#if defined(PLAYLINK_HAS_DECKLINK) && defined(_WIN32)
+    if (!videoOutputEnabled_) {
+        IDeckLinkDisplayModeIterator* modeIterator = nullptr;
+        HRESULT hr = deckLinkOutput_->GetDisplayModeIterator(&modeIterator);
+        if (FAILED(hr) || modeIterator == nullptr) {
+            outError = "Could not enumerate DeckLink output modes.";
+            stats_.lastError = outError;
+            return false;
+        }
+
+        IDeckLinkDisplayMode* candidate = nullptr;
+        IDeckLinkDisplayMode* selected = nullptr;
+        long long bestRateError = (std::numeric_limits<long long>::max)();
+        while (modeIterator->Next(&candidate) == S_OK) {
+            if (candidate->GetWidth() == frame.width &&
+                candidate->GetHeight() == frame.height) {
+                BMDTimeValue duration = 0;
+                BMDTimeScale timeScale = 0;
+                if (SUCCEEDED(candidate->GetFrameRate(&duration, &timeScale)) &&
+                    duration > 0 && timeScale > 0) {
+                    const long long lhs = static_cast<long long>(timeScale) * frame.fpsDen;
+                    const long long rhs = static_cast<long long>(duration) * frame.fpsNum;
+                    const long long rateError = lhs > rhs ? lhs - rhs : rhs - lhs;
+                    if (rateError < bestRateError) {
+                        if (selected) selected->Release();
+                        selected = candidate;
+                        selected->AddRef();
+                        bestRateError = rateError;
+                    }
+                }
+            }
+            candidate->Release();
+            candidate = nullptr;
+        }
+        modeIterator->Release();
+
+        if (!selected) {
+            outError = "No DeckLink output mode matches the incoming video dimensions.";
+            stats_.lastError = outError;
+            return false;
+        }
+
+        displayMode_ = selected->GetDisplayMode();
+        selected->Release();
+        hr = deckLinkOutput_->EnableVideoOutput(displayMode_, bmdVideoOutputFlagDefault);
+        if (FAILED(hr)) {
+            outError = "DeckLink could not enable the selected video output mode.";
+            stats_.lastError = outError;
+            displayMode_ = bmdModeUnknown;
+            return false;
+        }
+        videoOutputEnabled_ = true;
+    }
+
+    IDeckLinkMutableVideoFrame* outputFrame = nullptr;
+    const int rowBytes = frame.width * 4;
+    HRESULT hr = deckLinkOutput_->CreateVideoFrame(
+        frame.width, frame.height, rowBytes, bmdFormat8BitBGRA,
+        bmdFrameFlagDefault, &outputFrame);
+    if (FAILED(hr) || outputFrame == nullptr) {
+        outError = "DeckLink could not allocate an output video frame.";
+        stats_.lastError = outError;
+        return false;
+    }
+
+    void* destination = nullptr;
+    hr = outputFrame->GetBytes(&destination);
+    if (FAILED(hr) || destination == nullptr) {
+        outputFrame->Release();
+        outError = "Could not access the DeckLink output frame buffer.";
+        stats_.lastError = outError;
+        return false;
+    }
+
+    std::memcpy(destination, frame.data, width * height * 4);
+    hr = deckLinkOutput_->DisplayVideoFrameSync(outputFrame);
+    outputFrame->Release();
+    if (FAILED(hr)) {
+        outError = "DeckLink synchronous video output failed.";
+        stats_.lastError = outError;
+        return false;
+    }
+
+    ++stats_.framesSent;
+    stats_.lastError.clear();
+    return true;
+#else
+    outError = "DeckLink SDK support is not included in this build.";
     stats_.lastError = outError;
     return false;
+#endif
 }
 
 void DeckLinkOutput::Close() {
     stats_.active = false;
 #if defined(PLAYLINK_HAS_DECKLINK)
     if (deckLinkOutput_ != nullptr) {
+        if (videoOutputEnabled_) {
+            deckLinkOutput_->DisableVideoOutput();
+            videoOutputEnabled_ = false;
+            displayMode_ = bmdModeUnknown;
+        }
         deckLinkOutput_->Release();
         deckLinkOutput_ = nullptr;
     }
