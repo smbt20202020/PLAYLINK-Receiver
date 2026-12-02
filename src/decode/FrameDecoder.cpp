@@ -198,7 +198,17 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
                 lastAcceptedPacketPts_, hasAcceptedPacketPts_);
             decoded.pts = decodedPts < 0 ? 0 : static_cast<uint64_t>(decodedPts);
             decoded.ptsSamples = decodedPts == AV_NOPTS_VALUE
-                ? 0 : av_rescale_q(decodedPts, codecContext_->pkt_timebase, AVRational{1, 48000});
+                ? (std::numeric_limits<int64_t>::min)()
+                : av_rescale_q(decodedPts, codecContext_->pkt_timebase, AVRational{1, 48000});
+            // Bound delayed/multi-frame decoder output. A stalled consumer
+            // must fail explicitly rather than grow memory without limit.
+            constexpr std::size_t kMaxQueuedDecodedVideoFrames = 16;
+            if (decodedFrames_.size() >= kMaxQueuedDecodedVideoFrames) {
+                outError = "Video decoder output queue is full; video consumer is falling behind.";
+                stats_.lastError = outError;
+                av_frame_unref(frame_);
+                return false;
+            }
             decodedFrames_.push_back(std::move(decoded));
             ++stats_.framesDecoded;
             av_frame_unref(frame_);

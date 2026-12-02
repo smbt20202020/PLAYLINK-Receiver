@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <deque>
 #include <string>
 #include <vector>
@@ -32,7 +33,7 @@ struct DecodedAudioFrame {
     int sampleRate = 48000;
     int channels = 2;
     int sampleCount = 0;
-    int64_t ptsSamples = 0;
+    int64_t ptsSamples = (std::numeric_limits<int64_t>::min)();
 };
 
 struct AudioDecoderStats {

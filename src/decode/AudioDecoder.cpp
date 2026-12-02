@@ -203,7 +203,8 @@ bool AudioDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
                 frame_->best_effort_timestamp, frame_->pts,
                 lastAcceptedPacketPts_, hasAcceptedPacketPts_);
             decoded.ptsSamples = framePts == AV_NOPTS_VALUE
-                ? 0 : av_rescale_q(framePts, codecContext_->pkt_timebase, AVRational{1, 48000});
+                ? (std::numeric_limits<int64_t>::min)()
+                : av_rescale_q(framePts, codecContext_->pkt_timebase, AVRational{1, 48000});
             if (converted > 0) {
                 if (decodedFrames_.size() >= 8) {
                     outError = "Audio decoder output queue is full; audio consumer is falling behind.";

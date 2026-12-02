@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <deque>
 #include <string>
 #include <vector>
@@ -39,7 +40,7 @@ struct DecodedFrame {
     int fpsNum = 60;
     int fpsDen = 1;
     uint64_t pts = 0;
-    int64_t ptsSamples = 0;
+    int64_t ptsSamples = (std::numeric_limits<int64_t>::min)();
     playlink::output::VideoFrameView AsView() const {
         playlink::output::VideoFrameView view;
         view.data = pixels.empty() ? nullptr : pixels.data();
