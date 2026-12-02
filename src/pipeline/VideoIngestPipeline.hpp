@@ -6,6 +6,7 @@
 #include "ingest/SrtIngestEngine.hpp"
 
 #include <functional>
+#include <deque>
 #include <optional>
 #include <string>
 
@@ -24,6 +25,10 @@ public:
     bool Open(const std::string& channelId, std::string& outError,
               std::function<bool()> cancelCallback = {});
     bool ReadFrame(decode::DecodedFrame& outFrame, std::string& outError);
+    // Returns decoded media in demux order. isAudio identifies which output is valid.
+    bool ReadNextMediaFrame(decode::DecodedFrame& videoFrame,
+                            decode::DecodedAudioFrame& audioFrame,
+                            bool& isAudio, std::string& outError);
     bool ReadAudioFrame(decode::DecodedAudioFrame& outFrame, std::string& outError);
     void Close();
     bool IsOpen() const { return opened_; }
@@ -34,7 +39,7 @@ private:
     decode::FrameDecoder decoder_;
     decode::AudioDecoder audioDecoder_;
     std::string channelId_;
-    std::optional<ingest::DemuxedVideoPacket> pendingPacket_;
+    std::deque<ingest::DemuxedPacket> pendingPackets_;
     bool opened_ = false;
 };
 
