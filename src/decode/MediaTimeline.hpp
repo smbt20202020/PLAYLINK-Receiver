@@ -44,6 +44,15 @@ public:
             anchored_ = true;
         }
 
+        // Preserve the exact anchor value when the requested PTS is the
+        // anchor itself. MSVC's long double is only 64-bit precision, so
+        // converting INT64_MAX to floating point rounds it to +2^63.
+        // A zero-delta mapping must therefore bypass floating-point math.
+        if (ptsSamples == mediaAnchorSamples_) {
+            deadlineNs = monotonicAnchorNs_;
+            return true;
+        }
+
         const long double sampleDelta =
             static_cast<long double>(ptsSamples) -
             static_cast<long double>(mediaAnchorSamples_);
