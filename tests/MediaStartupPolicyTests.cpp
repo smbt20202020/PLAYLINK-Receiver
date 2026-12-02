@@ -27,22 +27,22 @@ int main() {
     CHECK(!ShouldFallbackToVideoOnly(true, 0,
                                      (std::numeric_limits<int64_t>::max)()));
 
-    // The buffer limit is reached exactly at capacity, never before.
-    CHECK(!StartupBufferLimitReached(0, 256));
-    CHECK(!StartupBufferLimitReached(255, 256));
-    CHECK(StartupBufferLimitReached(256, 256));
-    CHECK(StartupBufferLimitReached(257, 256));
+    // The frame-count limit is enforced at capacity.
+    CHECK(!StartupBufferWouldExceedLimits(0, 0, 1, 256, 1024));
+    CHECK(!StartupBufferWouldExceedLimits(255, 100, 1, 256, 1024));
+    CHECK(StartupBufferWouldExceedLimits(256, 100, 1, 256, 1024));
 
-    // A zero-capacity buffer cannot accept any item.
-    CHECK(StartupBufferLimitReached(0, 0));
-    CHECK(StartupBufferLimitReached(1, 0));
+    // The byte limit permits an exact fit but rejects the next byte.
+    CHECK(!StartupBufferWouldExceedLimits(1, 512, 512, 256, 1024));
+    CHECK(StartupBufferWouldExceedLimits(1, 512, 513, 256, 1024));
+    CHECK(StartupBufferWouldExceedLimits(1, 1024, 0, 256, 1024));
 
-    // The largest representable size is handled without arithmetic overflow.
-    CHECK(!StartupBufferLimitReached(
-        (std::numeric_limits<std::size_t>::max)() - 1,
-        (std::numeric_limits<std::size_t>::max)()));
-    CHECK(StartupBufferLimitReached(
-        (std::numeric_limits<std::size_t>::max)(),
+    // Invalid/overflowed accounting is rejected safely.
+    CHECK(StartupBufferWouldExceedLimits(0, 0, 1, 0, 1024));
+    CHECK(StartupBufferWouldExceedLimits(0, 0, 1, 256, 0));
+    CHECK(StartupBufferWouldExceedLimits(0, 1025, 0, 256, 1024));
+    CHECK(StartupBufferWouldExceedLimits(
+        0, (std::numeric_limits<std::size_t>::max)(), 1, 256,
         (std::numeric_limits<std::size_t>::max)()));
     return 0;
 }

@@ -15,9 +15,14 @@ constexpr bool ShouldFallbackToVideoOnly(bool expectAudio,
            elapsedNs >= timeoutNs;
 }
 
-constexpr bool StartupBufferLimitReached(std::size_t bufferedItems,
-                                         std::size_t maximumItems) noexcept {
-    return maximumItems == 0 || bufferedItems >= maximumItems;
+constexpr bool StartupBufferWouldExceedLimits(std::size_t bufferedItems,
+                                               std::size_t bufferedBytes,
+                                               std::size_t incomingBytes,
+                                               std::size_t maximumItems,
+                                               std::size_t maximumBytes) noexcept {
+    if (maximumItems == 0 || bufferedItems >= maximumItems || maximumBytes == 0 ||
+        bufferedBytes > maximumBytes) return true;
+    return incomingBytes > maximumBytes - bufferedBytes;
 }
 
 } // namespace playlink::decode

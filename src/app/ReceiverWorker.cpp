@@ -13,6 +13,7 @@
 #include <chrono>
 #include <exception>
 #include <random>
+#include <limits>
 #include <deque>
 #include <variant>
 #include <string>
@@ -186,12 +187,14 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         constexpr int64_t kStartupLeadNs = 250000000;
         constexpr auto kAudioStartupTimeout = std::chrono::seconds(2);
         constexpr std::size_t kMaxStartupBufferedFrames = 256;
+        constexpr std::size_t kMaxStartupBufferedBytes = 512U * 1024U * 1024U;
         bool expectAudio = pipeline.HasAudioTrack();
         decode::MediaPresentationScheduler scheduler(true, expectAudio, kStartupLeadNs);
         bool startupPending = true;
         auto startupStartedAt = std::chrono::steady_clock::now();
         using PendingMedia = std::variant<decode::DecodedFrame, decode::DecodedAudioFrame>;
         std::deque<PendingMedia> startupBuffer;
+        std::size_t startupBufferedBytes = 0;
 
         const auto monotonicNowNs = []() -> int64_t {
             return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -236,11 +239,27 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             error.clear();
             if (pipeline.ReadNextMediaFrame(frame, audioFrame, isAudioFrame, error)) {
                 if (startupPending) {
+                    const std::size_t incomingBytes = isAudioFrame
+                        ? (audioFrame.samples.size() <=
+                               (std::numeric_limits<std::size_t>::max)() / sizeof(float)
+                               ? audioFrame.samples.size() * sizeof(float)
+                               : (std::numeric_limits<std::size_t>::max)())
+                        : frame.pixels.size();
+                    if ((isAudioFrame || !frame.pixels.empty()) &&
+                        playlink::decode::StartupBufferWouldExceedLimits(
+                            startupBuffer.size(), startupBufferedBytes, incomingBytes,
+                            kMaxStartupBufferedFrames, kMaxStartupBufferedBytes)) {
+                        error = "A/V startup buffer reached its frame or memory safety limit before a valid presentation clock was available.";
+                        report(error);
+                        break;
+                    }
                     if (isAudioFrame) {
                         scheduler.Observe(decode::ScheduledMediaKind::Audio, audioFrame.ptsSamples);
+                        startupBufferedBytes += incomingBytes;
                         startupBuffer.emplace_back(std::move(audioFrame));
                     } else if (!frame.pixels.empty()) {
                         scheduler.Observe(decode::ScheduledMediaKind::Video, frame.ptsSamples);
+                        startupBufferedBytes += incomingBytes;
                         startupBuffer.emplace_back(std::move(frame));
                     }
                     decode::MediaSchedulePlan plan;
@@ -259,7 +278,12 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                             if (auto* bufferedVideo = std::get_if<decode::DecodedFrame>(&*it)) {
                                 scheduler.Observe(decode::ScheduledMediaKind::Video, bufferedVideo->ptsSamples);
                                 ++it;
-                            } else it = startupBuffer.erase(it);
+                            } else {
+                                const auto& bufferedAudio = std::get<decode::DecodedAudioFrame>(*it);
+                                const std::size_t audioBytes = bufferedAudio.samples.size() * sizeof(float);
+                                startupBufferedBytes -= (std::min)(startupBufferedBytes, audioBytes);
+                                it = startupBuffer.erase(it);
+                            }
                         }
                         expectAudio = false;
                         ready = scheduler.TryStart(monotonicNowNs(), plan);
@@ -283,6 +307,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                         }
                     }
                     startupBuffer.clear();
+                    startupBufferedBytes = 0;
                     continue;
                 }
                 // Audio is decoded and consumed in order; audio-device output
@@ -359,6 +384,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             startupPending = true;
             startupStartedAt = std::chrono::steady_clock::now();
             startupBuffer.clear();
+            startupBufferedBytes = 0;
             report("Video stream restored; rebuilding the shared A/V presentation clock.");
         }
 
