@@ -11,7 +11,7 @@
 ## Current code audit
 
 ### Ingest and decode
-- CMake enables native libsrt and FFmpeg in the Windows CI build. The SRT engine supports Caller and Listener, passphrase/key length and optional Stream ID.
+- The CMake Windows CI build includes native libsrt and FFmpeg. The SRT engine supports Caller and Listener, passphrase/key length, optional Stream ID, checked socket-option setup and a bounded 5-second Caller connect timeout.
 - Caller mode sets the configured Stream ID before connecting. Listener mode reads the accepted caller's Stream ID and rejects a mismatch when an expected ID is configured. Stream IDs are limited to 512 bytes.
 - Listener accept polling is non-blocking and remains active while waiting for a caller; cancellation is checked by the receiver worker.
 - The MPEG-TS demuxer extracts H.264/H.265 packets, dimensions, frame rate, timestamps and codec initialization data. The pipeline feeds the packets to a persistent FFmpeg decoder and produces BGRA frames.
