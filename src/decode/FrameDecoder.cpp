@@ -132,7 +132,7 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
     // Preserve every frame emitted by the codec. Some codecs can produce
     // multiple frames from one packet, and send_packet may return EAGAIN
     // until previously available frames have been drained.
-    const auto drainFrames = [&](int64_t fallbackPts) -> bool {
+    const auto drainFrames = [&]() -> bool {
         for (;;) {
             const int receiveResult = avcodec_receive_frame(codecContext_, frame_);
             if (receiveResult == AVERROR(EAGAIN) || receiveResult == AVERROR_EOF) {
@@ -194,7 +194,7 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.fpsDen = config_.fpsDen;
             int64_t decodedPts = frame_->best_effort_timestamp;
             if (decodedPts == AV_NOPTS_VALUE) decodedPts = frame_->pts;
-            if (decodedPts == AV_NOPTS_VALUE) decodedPts = fallbackPts;
+            if (decodedPts == AV_NOPTS_VALUE && hasAcceptedPacketPts_) decodedPts = lastAcceptedPacketPts_;
             decoded.pts = decodedPts < 0 ? 0 : static_cast<uint64_t>(decodedPts);
             decoded.ptsSamples = decodedPts == AV_NOPTS_VALUE
                 ? 0 : av_rescale_q(decodedPts, codecContext_->pkt_timebase, AVRational{1, 48000});
@@ -204,7 +204,7 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
         }
     };
 
-    if (!drainFrames(pts)) {
+    if (!drainFrames()) {
         return false;
     }
 
@@ -226,7 +226,7 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
 
     int sendResult = avcodec_send_packet(codecContext_, packet);
     if (sendResult == AVERROR(EAGAIN)) {
-        if (drainFrames(pts)) {
+        if (drainFrames()) {
             sendResult = avcodec_send_packet(codecContext_, packet);
         }
     }
@@ -273,6 +273,8 @@ void FrameDecoder::Shutdown() {
     if (codecContext_) avcodec_free_context(&codecContext_);
 #endif
     decodedFrames_.clear();
+    lastAcceptedPacketPts_ = 0;
+    hasAcceptedPacketPts_ = false;
     stats_.initialized = false;
     stats_.hardwareAccelActive = false;
 }
