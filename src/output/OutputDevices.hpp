@@ -66,6 +66,8 @@ private:
     IDeckLink* deckLinkDevice_ = nullptr;
     IDeckLinkOutput* deckLinkOutput_ = nullptr;
     bool comNeedsUninitialize_ = false;
+    BMDDisplayMode displayMode_ = bmdModeUnknown;
+    bool videoOutputEnabled_ = false;
 #else
     void* deviceInstance_ = nullptr;
 #endif
