@@ -188,6 +188,7 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
     // PCR-derived timestamps for one stream while another stream's PES clock
     // remains discontinuous; a single global offset would then shift healthy
     // packets and create alternating false discontinuities.
+    int64_t adjusted = 0;
     if (state.discontinuityOffsetUs != 0) {
         const int64_t offsetTicks = av_rescale_q(
             state.discontinuityOffsetUs, AV_TIME_BASE_Q, timeBase);
@@ -195,7 +196,6 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
             callbackError_ = "Per-stream timestamp discontinuity offset could not be represented in the stream time base.";
             return false;
         }
-        int64_t adjusted = 0;
         if (packet->dts != AV_NOPTS_VALUE) {
             if (!CheckedAddTimestamp(packet->dts, offsetTicks, adjusted)) {
                 callbackError_ = "Per-stream corrected packet DTS overflowed.";
@@ -210,6 +210,19 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
             }
             packet->pts = adjusted;
         }
+    }
+    // PCR handling inside libavformat can smooth DTS while a PES PTS jump
+    // remains visible. Keep a separate PTS-only correction based on the
+    // composition offset (PTS-DTS), so B-frame reordering remains intact.
+    if (packet->pts != AV_NOPTS_VALUE && state.ptsDiscontinuityOffsetUs != 0) {
+        const int64_t ptsOffsetTicks = av_rescale_q(
+            state.ptsDiscontinuityOffsetUs, AV_TIME_BASE_Q, timeBase);
+        if (!IsValidRescaledTimestamp(ptsOffsetTicks) ||
+            !CheckedAddTimestamp(packet->pts, ptsOffsetTicks, adjusted)) {
+            callbackError_ = "Per-stream PTS discontinuity offset could not be represented.";
+            return false;
+        }
+        packet->pts = adjusted;
     }
     const bool firstPacketForTrack = !state.initialized;
     if (firstPacketForTrack) {
@@ -294,6 +307,56 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
         hasLastTimestampUs_ = true;
     } else {
         state.dtsUs = state.nextDtsUs;
+    }
+
+    if (packet->pts != AV_NOPTS_VALUE && packet->dts != AV_NOPTS_VALUE) {
+        const int64_t ptsUs = av_rescale_q_rnd(
+            packet->pts, timeBase, AV_TIME_BASE_Q,
+            static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX));
+        const int64_t dtsUs = av_rescale_q_rnd(
+            packet->dts, timeBase, AV_TIME_BASE_Q,
+            static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX));
+        int64_t compositionOffsetUs = 0;
+        if (!IsValidRescaledTimestamp(ptsUs) || !IsValidRescaledTimestamp(dtsUs) ||
+            !CheckedSubtractTimestamp(ptsUs, dtsUs, compositionOffsetUs)) {
+            callbackError_ = "Packet PTS-DTS composition offset could not be represented.";
+            return false;
+        }
+        if (state.hasPtsDtsOffset) {
+            int64_t compositionDeltaUs = 0;
+            if (!CheckedSubtractTimestamp(
+                    compositionOffsetUs, state.lastPtsDtsOffsetUs, compositionDeltaUs)) {
+                callbackError_ = "Packet PTS-DTS discontinuity delta overflowed.";
+                return false;
+            }
+            constexpr int64_t kCompositionDiscontinuityThresholdUs = AV_TIME_BASE / 10;
+            if (compositionDeltaUs > kCompositionDiscontinuityThresholdUs ||
+                compositionDeltaUs < -kCompositionDiscontinuityThresholdUs) {
+                int64_t newPtsOffsetUs = 0;
+                if (!CheckedSubtractTimestamp(
+                        state.ptsDiscontinuityOffsetUs, compositionDeltaUs, newPtsOffsetUs)) {
+                    callbackError_ = "Accumulated PTS discontinuity offset overflowed.";
+                    return false;
+                }
+                const int64_t correctionTicks = av_rescale_q(
+                    -compositionDeltaUs, AV_TIME_BASE_Q, timeBase);
+                if (!IsValidRescaledTimestamp(correctionTicks) ||
+                    !CheckedAddTimestamp(packet->pts, correctionTicks, adjusted)) {
+                    callbackError_ = "PTS discontinuity correction could not be represented.";
+                    return false;
+                }
+                packet->pts = adjusted;
+                state.ptsDiscontinuityOffsetUs = newPtsOffsetUs;
+                compositionOffsetUs = state.lastPtsDtsOffsetUs;
+                av_log(formatContext_, AV_LOG_WARNING,
+                       "PLAYLINK corrected PTS composition jump on stream %d (PID %d): delta=%lld us, PTS offset=%lld us\\n",
+                       packet->stream_index, stream->id,
+                       static_cast<long long>(compositionDeltaUs),
+                       static_cast<long long>(newPtsOffsetUs));
+            }
+        }
+        state.lastPtsDtsOffsetUs = compositionOffsetUs;
+        state.hasPtsDtsOffset = true;
     }
 
     int64_t stepUs = 0;
