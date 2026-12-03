@@ -82,6 +82,8 @@ private:
     };
     std::unordered_map<int, TimestampTrackState> timestampTrackStates_;
     int64_t timestampDiscontinuityOffsetUs_ = 0;
+    bool hasLastTimestampUs_ = false;
+    int64_t lastTimestampUs_ = 0;
     AVFormatContext* formatContext_ = nullptr;
     AVIOContext* ioContext_ = nullptr;
     AVPacket* packet_ = nullptr;
