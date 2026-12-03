@@ -159,6 +159,7 @@ bool MpegTsDemuxer::Open(TransportReadCallback reader, std::string& outError,
 }
 
 
+#if defined(PLAYLINK_HAS_FFMPEG)
 bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
     if (!packet || !formatContext_ || packet->stream_index < 0 ||
         static_cast<unsigned int>(packet->stream_index) >= formatContext_->nb_streams) {
@@ -231,7 +232,11 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
             return false;
         }
 
-        const int64_t delta = packetDtsUs - state.nextDtsUs;
+        int64_t delta = 0;
+        if (!CheckedSubtractTimestamp(packetDtsUs, state.nextDtsUs, delta)) {
+            callbackError_ = "Packet DTS delta overflowed while checking for a discontinuity.";
+            return false;
+        }
         const bool largeJump =
             delta > 10LL * AV_TIME_BASE || delta < -10LL * AV_TIME_BASE;
         const bool unexpectedBackwardJump =
@@ -262,7 +267,7 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
                 packet->pts = corrected;
             }
             timestampDiscontinuityOffsetUs_ = newOffset;
-            packetDtsUs -= delta;
+            packetDtsUs = state.nextDtsUs;
         }
         state.nextDtsUs = packetDtsUs;
         state.dtsUs = packetDtsUs;
@@ -272,11 +277,9 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
 
     int64_t stepUs = 0;
     if (parameters->codec_type == AVMEDIA_TYPE_AUDIO) {
-        if (parameters->sample_rate > 0) {
-            if (parameters->frame_size > 0) {
-                stepUs = (static_cast<int64_t>(AV_TIME_BASE) *
-                          parameters->frame_size) / parameters->sample_rate;
-            }
+        if (parameters->sample_rate > 0 && parameters->frame_size > 0) {
+            stepUs = (static_cast<int64_t>(AV_TIME_BASE) *
+                      parameters->frame_size) / parameters->sample_rate;
         } else if (packet->duration > 0) {
             stepUs = av_rescale_q(packet->duration, timeBase, AV_TIME_BASE_Q);
         }
@@ -292,6 +295,7 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
     }
     return true;
 }
+#endif
 
 bool MpegTsDemuxer::ReadNextPacket(DemuxedPacket& outPacket, std::string& outError) {
     outError.clear();
