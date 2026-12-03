@@ -298,10 +298,10 @@ int main() {
     int64_t firstAudioPts = 0;
     if (!RunPass(pipeline, source, 4, 8, firstVideoPts, firstAudioPts)) return 2;
 
-    // Shift all PES timestamps after the first tenth of the stream by
-    // 30 seconds, then verify the real demux/decode path remains continuous.
+    // Shift all PES timestamps after the first tenth of the stream by both
+    // positive and negative 30-second offsets; verify demux/decode continuity.
     std::vector<uint8_t> unmodifiedFixture = source->bytes;
-    for (const int64_t jump90kHz : { 30LL * 90000LL, -30000LL }) {
+    for (const int64_t jump90kHz : { 30LL * 90000LL, -30LL * 90000LL }) {
         std::vector<uint8_t> discontinuousFixture = unmodifiedFixture;
         std::size_t changedPesPackets = 0;
         std::array<std::size_t, 8192> changedPidCounts{};
@@ -326,7 +326,7 @@ int main() {
             if (changedPcrPidCounts[pid] != 0)
                 std::cerr << " " << pid << "=" << changedPcrPidCounts[pid];
         }
-        std::cerr << "\\n";
+        std::cerr << "\n";
         if (!RunPass(pipeline, source, 20, 80, firstVideoPts, firstAudioPts)) return 8;
     }
     source->bytes = std::move(unmodifiedFixture);
