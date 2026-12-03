@@ -272,6 +272,7 @@ int main() {
             return 7;
         }
         source->bytes = std::move(discontinuousFixture);
+        std::cerr << "Testing injected timestamp jump of " << jump90kHz << " ticks.\\n";
         if (!RunPass(pipeline, source, 20, 80, firstVideoPts, firstAudioPts)) return 8;
     }
     source->bytes = std::move(unmodifiedFixture);
