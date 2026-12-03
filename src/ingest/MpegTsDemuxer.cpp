@@ -269,6 +269,25 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
                     }
                     packet->pts = corrected;
                 }
+                // Stored per-stream expectations share the same media
+                // timeline. Shift every initialized track when the global
+                // offset changes, otherwise a track whose first post-jump
+                // packet lacked DTS can later undo the correction.
+                for (auto& trackEntry : timestampTrackStates_) {
+                    auto& trackState = trackEntry.second;
+                    if (!trackState.initialized) continue;
+                    int64_t shiftedNextDts = 0;
+                    int64_t shiftedDts = 0;
+                    if (!CheckedSubtractTimestamp(trackState.nextDtsUs, delta,
+                                                  shiftedNextDts) ||
+                        !CheckedSubtractTimestamp(trackState.dtsUs, delta,
+                                                  shiftedDts)) {
+                        callbackError_ = "Per-stream timestamp reference overflowed while applying a shared discontinuity correction.";
+                        return false;
+                    }
+                    trackState.nextDtsUs = shiftedNextDts;
+                    trackState.dtsUs = shiftedDts;
+                }
                 av_log(formatContext_, AV_LOG_WARNING,
                        "PLAYLINK corrected timestamp jump on stream %d: delta=%lld us, shared offset=%lld us\\n",
                        packet->stream_index, static_cast<long long>(delta),
