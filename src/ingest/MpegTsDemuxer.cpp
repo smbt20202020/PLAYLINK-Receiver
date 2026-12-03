@@ -276,6 +276,12 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
                 for (auto& trackEntry : timestampTrackStates_) {
                     auto& trackState = trackEntry.second;
                     if (!trackState.initialized) continue;
+                    // The detecting track already has an expected timestamp
+                    // on the pre-jump timeline. Only shift it when this is
+                    // its first observed packet; otherwise shifting it would
+                    // apply the same correction twice.
+                    if (trackEntry.first == packet->stream_index &&
+                        !firstPacketForTrack) continue;
                     int64_t shiftedNextDts = 0;
                     int64_t shiftedDts = 0;
                     if (!CheckedSubtractTimestamp(trackState.nextDtsUs, delta,
