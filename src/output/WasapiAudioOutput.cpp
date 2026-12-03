@@ -1,5 +1,4 @@
 #include "output/WasapiAudioOutput.hpp"
-#include "decode/AudioPresentationOffset.hpp"
 
 #ifdef _WIN32
 
@@ -187,30 +186,27 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
     }
 
     int64_t firstQueuedAudioPts = (std::numeric_limits<int64_t>::min)();
-    uint64_t silenceFramesRemaining = 0;
-    if (!queue.PeekNextPtsSamples(firstQueuedAudioPts) ||
-        !decode::TryGetAudioSilenceFrames(
-            mediaAnchorSamples, firstQueuedAudioPts, silenceFramesRemaining)) {
+    if (mediaAnchorSamples == (std::numeric_limits<int64_t>::min)() ||
+        !queue.PeekNextPtsSamples(firstQueuedAudioPts) ||
+        firstQueuedAudioPts == (std::numeric_limits<int64_t>::min)()) {
         PublishStartup(false, "The initial audio timestamp is unavailable or outside the shared presentation timeline.");
         cleanup();
         return;
     }
 
+    // This cursor represents the media timestamp of the next frame submitted
+    // to WASAPI. It advances for audio and silence alike, so a late producer
+    // cannot cause already-rendered underrun time to be inserted a second time.
+    int64_t nextRenderPtsSamples = mediaAnchorSamples;
     const auto fillRenderBuffer = [&](float* destination, std::size_t frames) {
-        std::fill(destination, destination + frames * 2U, 0.0F);
-        const std::size_t silentFrames = static_cast<std::size_t>(
-            decode::ConsumeLeadingAudioSilenceFrames(
-                silenceFramesRemaining, static_cast<uint64_t>(frames)));
-        const std::size_t audioFrames = frames - silentFrames;
-        if (audioFrames == 0) return;
-        int64_t firstPtsSamples = (std::numeric_limits<int64_t>::min)();
-        const std::size_t copiedFrames = queue.Read(
-            destination + silentFrames * 2U, audioFrames, firstPtsSamples);
-        (void)firstPtsSamples;
-        if (copiedFrames < audioFrames) {
-            std::fill(destination + (silentFrames + copiedFrames) * 2U,
-                      destination + frames * 2U, 0.0F);
+        if (frames > static_cast<std::size_t>((std::numeric_limits<int64_t>::max)()) ||
+            nextRenderPtsSamples > (std::numeric_limits<int64_t>::max)() -
+                                       static_cast<int64_t>(frames)) {
+            return false;
         }
+        queue.ReadAligned(destination, frames, nextRenderPtsSamples);
+        nextRenderPtsSamples += static_cast<int64_t>(frames);
+        return true;
     };
 
     BYTE* initialDestination = nullptr;
@@ -220,7 +216,12 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         cleanup();
         return;
     }
-    fillRenderBuffer(samples.data(), static_cast<std::size_t>(bufferFrames));
+    if (!fillRenderBuffer(samples.data(), static_cast<std::size_t>(bufferFrames))) {
+        renderClient->ReleaseBuffer(bufferFrames, AUDCLNT_BUFFERFLAGS_SILENT);
+        PublishStartup(false, "The initial audio render timestamp exceeded the supported range.");
+        cleanup();
+        return;
+    }
     std::memcpy(initialDestination, samples.data(), samples.size() * sizeof(float));
     if (FAILED(renderClient->ReleaseBuffer(bufferFrames, 0))) {
         PublishStartup(false, "Could not submit the initial Windows audio buffer.");
@@ -292,7 +293,11 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         }
 
         const std::size_t totalSamples = static_cast<std::size_t>(availableFrames) * 2U;
-        fillRenderBuffer(samples.data(), static_cast<std::size_t>(availableFrames));
+        if (!fillRenderBuffer(samples.data(), static_cast<std::size_t>(availableFrames))) {
+            renderClient->ReleaseBuffer(availableFrames, AUDCLNT_BUFFERFLAGS_SILENT);
+            PublishRuntimeError("The audio render timestamp exceeded the supported range.");
+            break;
+        }
         std::memcpy(destination, samples.data(), totalSamples * sizeof(float));
         hr = renderClient->ReleaseBuffer(availableFrames, 0);
         if (FAILED(hr)) {
