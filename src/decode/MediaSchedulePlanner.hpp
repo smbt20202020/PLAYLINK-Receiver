@@ -32,6 +32,11 @@ public:
         return startupLeadNs_ >= 0 && (expectVideo_ || expectAudio_);
     }
 
+    bool HasAllExpectedTimestamps() const noexcept {
+        return IsValid() && (started_ ||
+            ((!expectVideo_ || hasVideoPts_) && (!expectAudio_ || hasAudioPts_)));
+    }
+
     bool Observe(ScheduledMediaKind kind, int64_t ptsSamples) noexcept {
         if (!IsValid() || started_ || ptsSamples == kNoTimestamp) return false;
         if (kind == ScheduledMediaKind::Video) {
@@ -58,8 +63,7 @@ public:
             outPlan = plan_;
             return true;
         }
-        if ((expectVideo_ && !hasVideoPts_) ||
-            (expectAudio_ && !hasAudioPts_)) return false;
+        if (!HasAllExpectedTimestamps()) return false;
 
         const int64_t mediaAnchor = expectVideo_ && expectAudio_
             ? (std::min)(firstVideoPts_, firstAudioPts_)
