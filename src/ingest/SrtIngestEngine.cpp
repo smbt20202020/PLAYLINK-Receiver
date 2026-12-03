@@ -155,7 +155,28 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
 
 #if defined(PLAYLINK_HAS_SRT)
     if (socketHandle_ == SRT_INVALID_SOCK) {
-        if (activeConfig_.role == playlink::core::TransportRole::Listener && listenerSocketHandle_ != SRT_INVALID_SOCK) {
+        // A Caller socket can become invalid between StartStream and the first
+        // demux read (for example, after an early transport teardown). Recover
+        // the native socket here instead of terminating the worker with a
+        // misleading "socket is not open" error.
+        if (activeConfig_.role == playlink::core::TransportRole::Caller) {
+            std::string reopenError;
+            if (!OpenNativeSocket(reopenError)) {
+                status_.connected = false;
+                status_.lastMessage = reopenError.empty()
+                    ? "SRT caller socket could not be reopened."
+                    : reopenError;
+                channelManager_.SetChannelConnected(channelId, false);
+                EmitEvent(IngestEventType::Failed, status_);
+                outError = status_.lastMessage;
+                return -1;
+            }
+            status_.connected = true;
+            status_.lastMessage = "SRT caller socket restored; receiving transport data.";
+            channelManager_.SetChannelConnected(channelId, true);
+            channelManager_.SetChannelState(channelId, playlink::core::ChannelRunState::Running);
+            EmitEvent(IngestEventType::Connected, status_);
+        } else if (listenerSocketHandle_ != SRT_INVALID_SOCK) {
             sockaddr clientAddr{};
             int addrLen = sizeof(clientAddr);
             const SRTSOCKET accepted = srt_accept(listenerSocketHandle_, &clientAddr, &addrLen);
@@ -199,9 +220,20 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
             channelManager_.SetChannelState(channelId, playlink::core::ChannelRunState::Running);
             EmitEvent(IngestEventType::Connected, status_);
         } else {
-            outError = "SRT socket is not open.";
+            outError = "SRT listener socket is not open; restart the listener to bind its port again.";
+            status_.connected = false;
+            status_.lastMessage = outError;
+            EmitEvent(IngestEventType::Failed, status_);
             return -1;
         }
+    }
+
+    if (socketHandle_ == SRT_INVALID_SOCK) {
+        outError = "SRT socket recovery did not produce a valid receive socket.";
+        status_.connected = false;
+        status_.lastMessage = outError;
+        EmitEvent(IngestEventType::Failed, status_);
+        return -1;
     }
 
     const int received = srt_recvmsg(socketHandle_,
@@ -371,7 +403,6 @@ void SrtIngestEngine::CloseNativeSocket() {
 bool SrtIngestEngine::HandleConnectionLost(const std::string& channelId,
                                            const std::string& reason,
                                            std::string& outError) {
-    outError.clear();
     if (!hasStream_ || status_.channelId != channelId) {
         outError = "Stream is not running for this channel.";
         return false;
