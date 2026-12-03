@@ -16,6 +16,7 @@ extern "C" {
 #include <libavutil/error.h>
 #include <libavutil/mem.h>
 #include <libavutil/mathematics.h>
+#include <libavutil/log.h>
 }
 #endif
 
@@ -268,6 +269,10 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
                     }
                     packet->pts = corrected;
                 }
+                av_log(formatContext_, AV_LOG_WARNING,
+                       "PLAYLINK corrected timestamp jump on stream %d: delta=%lld us, shared offset=%lld us\\n",
+                       packet->stream_index, static_cast<long long>(delta),
+                       static_cast<long long>(newOffset));
                 timestampDiscontinuityOffsetUs_ = newOffset;
                 packetDtsUs = state.nextDtsUs;
             }
