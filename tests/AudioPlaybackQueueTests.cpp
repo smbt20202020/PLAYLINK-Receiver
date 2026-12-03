@@ -106,6 +106,49 @@ int main() {
     assert(stats.queuedSamples == 0 && stats.queuedBytes == 0 && stats.blocks == 0);
     assert(stats.samplesWritten == 10 && stats.samplesRead == 8);
 
+    // Timestamp-aligned reads preserve gaps as silence and never join
+    // audio blocks across a discontinuity without accounting for their PTS.
+    AudioPlaybackQueue gapQueue;
+    assert(gapQueue.Push(MakeFrame(3, 100, 1.0F)));
+    assert(gapQueue.Push(MakeFrame(2, 105, 10.0F)));
+    std::array<float, 16> aligned{};
+    assert(gapQueue.ReadAligned(aligned.data(), 8, 100) == 5);
+    assert(aligned[0] == 1.0F && aligned[2] == 2.0F && aligned[4] == 3.0F);
+    assert(aligned[6] == 0.0F && aligned[7] == 0.0F);
+    assert(aligned[10] == 10.0F && aligned[12] == 11.0F);
+    assert(aligned[14] == 0.0F && aligned[15] == 0.0F);
+
+    // Overlapping blocks are trimmed so a media sample is not played twice.
+    AudioPlaybackQueue overlapQueue;
+    assert(overlapQueue.Push(MakeFrame(4, 200, 20.0F)));
+    assert(overlapQueue.Push(MakeFrame(4, 202, 30.0F)));
+    assert(overlapQueue.ReadAligned(aligned.data(), 6, 200) == 6);
+    assert(aligned[0] == 20.0F && aligned[6] == 23.0F);
+    assert(aligned[8] == 32.0F && aligned[10] == 33.0F);
+    assert(overlapQueue.GetStats().samplesDiscarded == 2);
+
+    // A late block after an underrun is trimmed against the render cursor.
+    AudioPlaybackQueue lateQueue;
+    assert(lateQueue.Push(MakeFrame(4, 497, 40.0F)));
+    assert(lateQueue.ReadAligned(aligned.data(), 4, 500) == 1);
+    assert(aligned[0] == 43.0F);
+    assert(aligned[2] == 0.0F && aligned[6] == 0.0F);
+    assert(lateQueue.Push(MakeFrame(3, 503, 50.0F)));
+    assert(lateQueue.ReadAligned(aligned.data(), 3, 504) == 2);
+    assert(aligned[0] == 51.0F && aligned[2] == 52.0F);
+    assert(aligned[4] == 0.0F);
+    assert(lateQueue.GetStats().samplesDiscarded == 4);
+
+    // A rejected block does not poison subsequent queue recovery.
+    AudioPlaybackQueue recoveryQueue({2, 2U * 2U * sizeof(float)});
+    assert(recoveryQueue.Push(MakeFrame(2, 700, 60.0F)));
+    assert(!recoveryQueue.Push(MakeFrame(1, 702, 70.0F)));
+    assert(recoveryQueue.ReadAligned(aligned.data(), 2, 700) == 2);
+    assert(recoveryQueue.Push(MakeFrame(2, 702, 80.0F)));
+    assert(recoveryQueue.ReadAligned(aligned.data(), 2, 702) == 2);
+    assert(aligned[0] == 80.0F && aligned[2] == 81.0F);
+    assert(recoveryQueue.GetStats().rejectedBlocks == 1);
+
     AudioPlaybackQueue zeroCapacity({0, 0});
     assert(!zeroCapacity.Push(MakeFrame(1, 0, 1.0F)));
     return 0;
