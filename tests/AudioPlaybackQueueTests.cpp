@@ -185,14 +185,15 @@ int main() {
     assert(negativeBoundaryQueue.Push(MakeFrame(2, minPts + 1, 100.0F)));
     assert(negativeBoundaryQueue.ReadAligned(
         extremeOutput.data(), 2, minPts + 1) == 2);
-    assert(extremeOutput[0] == 100.0F && extremeOutput[2] == -100.0F);
+    assert(extremeOutput[0] == 100.0F && extremeOutput[1] == -100.0F);
+    assert(extremeOutput[2] == 101.0F && extremeOutput[3] == -101.0F);
 
     AudioPlaybackQueue positiveBoundaryQueue;
     assert(positiveBoundaryQueue.Push(MakeFrame(3, maxPts - 3, 110.0F)));
     assert(positiveBoundaryQueue.ReadAligned(
         extremeOutput.data(), 3, maxPts - 2) == 2);
-    assert(extremeOutput[0] == 111.0F && extremeOutput[2] == -111.0F);
-    assert(extremeOutput[4] == 112.0F && extremeOutput[5] == -112.0F);
+    assert(extremeOutput[0] == 111.0F && extremeOutput[1] == -111.0F);
+    assert(extremeOutput[2] == 112.0F && extremeOutput[3] == -112.0F);
     assert(positiveBoundaryQueue.GetStats().samplesDiscarded == 1);
 
     AudioPlaybackQueue zeroCapacity({0, 0});
