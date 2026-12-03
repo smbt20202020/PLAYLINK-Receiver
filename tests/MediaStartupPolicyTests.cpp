@@ -14,6 +14,7 @@
 int main() {
     using playlink::decode::ShouldFallbackToVideoOnly;
     using playlink::decode::StartupBufferWouldExceedLimits;
+    using playlink::decode::HasMinimumAudioPrebuffer;
 
     constexpr int64_t timeout = 2000000000LL;
 
@@ -31,6 +32,14 @@ int main() {
     CHECK(!ShouldFallbackToVideoOnly(true, timeout, -1));
     CHECK(!ShouldFallbackToVideoOnly(true, 0,
                                      (std::numeric_limits<int64_t>::max)()));
+
+    // Audio startup waits for the full prebuffer, including the exact boundary.
+    CHECK(!HasMinimumAudioPrebuffer(0, 11999, 12000));
+    CHECK(HasMinimumAudioPrebuffer(10000, 2000, 12000));
+    CHECK(HasMinimumAudioPrebuffer(12000, 0, 12000));
+    CHECK(HasMinimumAudioPrebuffer(
+        (std::numeric_limits<std::size_t>::max)(), 0,
+        (std::numeric_limits<std::size_t>::max)()));
 
     // The frame-count limit is enforced at capacity.
     CHECK(!StartupBufferWouldExceedLimits(0, 0, 1, 256, 1024));
