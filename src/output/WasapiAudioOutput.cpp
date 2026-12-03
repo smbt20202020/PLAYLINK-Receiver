@@ -73,7 +73,7 @@ void WasapiAudioOutput::Stop() {
     active_.store(false);
 }
 
-bool WasapiAudioOutput::GetLastError(std::string& outError) const {
+bool WasapiAudioOutput::GetRuntimeError(std::string& outError) const {
     std::lock_guard<std::mutex> lock(runtimeErrorMutex_);
     outError = runtimeError_;
     return !outError.empty();
@@ -259,7 +259,7 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         if (waitResult != WAIT_OBJECT_0) {
             PublishRuntimeError(waitResult == WAIT_FAILED
                 ? "Waiting for the Windows audio render event failed (Win32 error " +
-                      std::to_string(GetLastError()) + ")."
+                      std::to_string(::GetLastError()) + ")."
                 : "The Windows audio render event returned an unexpected wait status.");
             break;
         }
