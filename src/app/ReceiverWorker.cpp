@@ -201,6 +201,10 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         constexpr auto kAudioStartupTimeout = std::chrono::seconds(2);
         constexpr std::size_t kMaxStartupBufferedFrames = 256;
         constexpr std::size_t kMaxStartupBufferedBytes = 512U * 1024U * 1024U;
+        // 12,000 samples at 48 kHz provide 250 ms of decoded PCM before
+        // WASAPI starts. This covers its initial 100 ms buffer plus the
+        // first video scheduling interval without priming mostly with silence.
+        constexpr std::size_t kMinimumStartupAudioSamples = 12000;
         bool expectAudio = pipeline.HasAudioTrack();
         decode::MediaPresentationScheduler scheduler(true, expectAudio, kStartupLeadNs);
         bool startupPending = true;
@@ -208,6 +212,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         using PendingMedia = std::variant<decode::DecodedFrame, decode::DecodedAudioFrame>;
         std::deque<PendingMedia> startupBuffer;
         std::size_t startupBufferedBytes = 0;
+        std::size_t startupBufferedAudioSamples = 0;
 
         const auto monotonicNowNs = []() -> int64_t {
             return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -273,8 +278,17 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                         scheduler.Observe(decode::ScheduledMediaKind::Video, frame.ptsSamples);
                     }
 
+                    const std::size_t incomingAudioSamples =
+                        isAudioFrame && audioFrame.sampleCount > 0
+                            ? static_cast<std::size_t>(audioFrame.sampleCount) : 0U;
+                    const bool audioPrebufferReady = !expectAudio ||
+                        decode::HasMinimumAudioPrebuffer(
+                            startupBufferedAudioSamples, incomingAudioSamples,
+                            kMinimumStartupAudioSamples);
                     decode::MediaSchedulePlan plan;
-                    bool ready = scheduler.TryStart(monotonicNowNs(), plan);
+                    bool ready = scheduler.HasAllExpectedTimestamps() &&
+                                 audioPrebufferReady &&
+                                 scheduler.TryStart(monotonicNowNs(), plan);
                     const bool audioTimedOut = playlink::decode::ShouldFallbackToVideoOnly(
                         expectAudio,
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -297,6 +311,10 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                                 const auto& bufferedAudio = std::get<decode::DecodedAudioFrame>(*it);
                                 const std::size_t audioBytes = bufferedAudio.samples.size() * sizeof(float);
                                 startupBufferedBytes -= (std::min)(startupBufferedBytes, audioBytes);
+                                const std::size_t audioSamples = bufferedAudio.sampleCount > 0
+                                    ? static_cast<std::size_t>(bufferedAudio.sampleCount) : 0U;
+                                startupBufferedAudioSamples -=
+                                    (std::min)(startupBufferedAudioSamples, audioSamples);
                                 it = startupBuffer.erase(it);
                             }
                         }
@@ -318,6 +336,8 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                         !(isAudioFrame && !expectAudio)) {
                         startupBufferedBytes += incomingBytes;
                         if (isAudioFrame) {
+                            startupBufferedAudioSamples +=
+                                static_cast<std::size_t>(audioFrame.sampleCount);
                             startupBuffer.emplace_back(std::move(audioFrame));
                             currentAudioBuffered = true;
                         } else {
@@ -373,6 +393,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     }
                     startupBuffer.clear();
                     startupBufferedBytes = 0;
+                    startupBufferedAudioSamples = 0;
                     if (!isAudioFrame && !frame.pixels.empty() && !currentVideoBuffered) {
                         if (waitForVideoDeadline(frame.ptsSamples)) presentVideoFrame(frame);
                     }
@@ -482,6 +503,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             startupStartedAt = std::chrono::steady_clock::now();
             startupBuffer.clear();
             startupBufferedBytes = 0;
+            startupBufferedAudioSamples = 0;
             report("Video stream restored; rebuilding the shared A/V presentation clock.");
         }
 
