@@ -1,4 +1,5 @@
 #include "output/WasapiAudioOutput.hpp"
+#include "decode/AudioPresentationOffset.hpp"
 
 #ifdef _WIN32
 
@@ -171,16 +172,14 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
     }
 
     int64_t firstQueuedAudioPts = (std::numeric_limits<int64_t>::min)();
-    const int64_t maxTimestamp = (std::numeric_limits<int64_t>::max)();
+    uint64_t silenceFramesRemaining = 0;
     if (!queue.PeekNextPtsSamples(firstQueuedAudioPts) ||
-        firstQueuedAudioPts < mediaAnchorSamples ||
-        (mediaAnchorSamples < 0 && firstQueuedAudioPts > maxTimestamp + mediaAnchorSamples)) {
+        !decode::TryGetAudioSilenceFrames(
+            mediaAnchorSamples, firstQueuedAudioPts, silenceFramesRemaining)) {
         PublishStartup(false, "The initial audio timestamp is unavailable or outside the shared presentation timeline.");
         cleanup();
         return;
     }
-    uint64_t silenceFramesRemaining = static_cast<uint64_t>(
-        firstQueuedAudioPts - mediaAnchorSamples);
 
     const auto fillRenderBuffer = [&](float* destination, std::size_t frames) {
         std::fill(destination, destination + frames * 2U, 0.0F);
