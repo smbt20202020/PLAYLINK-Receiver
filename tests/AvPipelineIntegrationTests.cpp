@@ -84,14 +84,38 @@ void EncodePesTimestamp(uint8_t* bytes, uint64_t timestamp, uint8_t prefix) {
     bytes[4] = static_cast<uint8_t>(((timestamp & 0x7f) << 1) | 1);
 }
 
+void ShiftPcrTimestamp(uint8_t* pcr, int64_t jump90kHz) {
+    constexpr uint64_t kTimestampMask = (1ULL << 33) - 1;
+    const uint64_t base =
+        (static_cast<uint64_t>(pcr[0]) << 25) |
+        (static_cast<uint64_t>(pcr[1]) << 17) |
+        (static_cast<uint64_t>(pcr[2]) << 9) |
+        (static_cast<uint64_t>(pcr[3]) << 1) |
+        (static_cast<uint64_t>(pcr[4]) >> 7);
+    const uint16_t extension = static_cast<uint16_t>(
+        ((static_cast<uint16_t>(pcr[4]) & 0x01) << 8) | pcr[5]);
+    const uint64_t shifted = (base + static_cast<uint64_t>(jump90kHz)) & kTimestampMask;
+    pcr[0] = static_cast<uint8_t>(shifted >> 25);
+    pcr[1] = static_cast<uint8_t>(shifted >> 17);
+    pcr[2] = static_cast<uint8_t>(shifted >> 9);
+    pcr[3] = static_cast<uint8_t>(shifted >> 1);
+    pcr[4] = static_cast<uint8_t>(((shifted & 1) << 7) | 0x7e |
+                                  ((extension >> 8) & 0x01));
+    pcr[5] = static_cast<uint8_t>(extension & 0xff);
+}
+
 // Inject a genuine mid-stream PES timestamp jump while preserving TS packet
 // boundaries and continuity counters.
 bool InjectTimestampJump(std::vector<uint8_t>& bytes, int64_t jump90kHz,
                          std::size_t& changedPesPackets,
-                         std::array<std::size_t, 8192>& changedPidCounts) {
+                         std::array<std::size_t, 8192>& changedPidCounts,
+                         std::size_t& changedPcrPackets,
+                         std::array<std::size_t, 8192>& changedPcrPidCounts) {
     constexpr std::size_t kTransportPacketSize = 188;
     changedPesPackets = 0;
     changedPidCounts.fill(0);
+    changedPcrPackets = 0;
+    changedPcrPidCounts.fill(0);
     if (bytes.size() < kTransportPacketSize * 4) return false;
 
     const std::size_t splitOffset =
@@ -103,7 +127,17 @@ bool InjectTimestampJump(std::vector<uint8_t>& bytes, int64_t jump90kHz,
         if (ts[0] != 0x47) return false;
         const bool payloadStart = (ts[1] & 0x40) != 0;
         const uint8_t adaptationControl = static_cast<uint8_t>((ts[3] >> 4) & 0x03);
-        if (!payloadStart || adaptationControl == 0 || adaptationControl == 2) continue;
+        if (adaptationControl == 0) return false;
+
+        const std::size_t pid =
+            (static_cast<std::size_t>(ts[1] & 0x1f) << 8) | ts[2];
+        if ((adaptationControl & 0x02) != 0 && ts[4] >= 7 &&
+            (ts[5] & 0x10) != 0) {
+            ShiftPcrTimestamp(ts + 6, jump90kHz);
+            ++changedPcrPackets;
+            ++changedPcrPidCounts[pid];
+        }
+        if (!payloadStart || (adaptationControl & 0x01) == 0) continue;
 
         std::size_t payloadOffset = 4;
         if (adaptationControl == 3) payloadOffset += 1 + ts[4];
@@ -122,8 +156,6 @@ bool InjectTimestampJump(std::vector<uint8_t>& bytes, int64_t jump90kHz,
         if (timestampFlags == 3) {
             EncodePesTimestamp(pes + 14, DecodePesTimestamp(pes + 14) + static_cast<uint64_t>(jump90kHz), 1);
         }
-        const std::size_t pid =
-            (static_cast<std::size_t>(ts[1] & 0x1f) << 8) | ts[2];
         ++changedPidCounts[pid];
         ++changedPesPackets;
     }
@@ -273,17 +305,26 @@ int main() {
         std::vector<uint8_t> discontinuousFixture = unmodifiedFixture;
         std::size_t changedPesPackets = 0;
         std::array<std::size_t, 8192> changedPidCounts{};
+        std::size_t changedPcrPackets = 0;
+        std::array<std::size_t, 8192> changedPcrPidCounts{};
         if (!InjectTimestampJump(discontinuousFixture, jump90kHz, changedPesPackets,
-                                 changedPidCounts)) {
+                                 changedPidCounts, changedPcrPackets,
+                                 changedPcrPidCounts)) {
             std::cerr << "Could not inject a timestamp jump into the MPEG-TS fixture.\n";
             return 7;
         }
         source->bytes = std::move(discontinuousFixture);
         std::cerr << "Testing injected timestamp jump of " << jump90kHz
-                  << " ticks across " << changedPesPackets << " PES packets; PIDs:";
+                  << " ticks across " << changedPesPackets << " PES packets and "
+                  << changedPcrPackets << " PCR packets; PES PIDs:";
         for (std::size_t pid = 0; pid < changedPidCounts.size(); ++pid) {
             if (changedPidCounts[pid] != 0)
                 std::cerr << " " << pid << "=" << changedPidCounts[pid];
+        }
+        std::cerr << "; PCR PIDs:";
+        for (std::size_t pid = 0; pid < changedPcrPidCounts.size(); ++pid) {
+            if (changedPcrPidCounts[pid] != 0)
+                std::cerr << " " << pid << "=" << changedPcrPidCounts[pid];
         }
         std::cerr << "\\n";
         if (!RunPass(pipeline, source, 20, 80, firstVideoPts, firstAudioPts)) return 8;
