@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <cstdlib>
 #include <limits>
 #include <thread>
 #include <chrono>
@@ -14,6 +15,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/error.h>
 #include <libavutil/mem.h>
+#include <libavutil/mathematics.h>
 }
 #endif
 
@@ -28,6 +30,29 @@ constexpr int kMaximumCompressedPacketBytes = 64 * 1024 * 1024;
 bool IsUsablePacket(const AVPacket* packet) {
     return packet != nullptr && packet->data != nullptr && packet->size > 0 &&
            packet->size <= kMaximumCompressedPacketBytes;
+}
+
+bool CheckedAddTimestamp(int64_t left, int64_t right, int64_t& result) {
+    if ((right > 0 && left > (std::numeric_limits<int64_t>::max)() - right) ||
+        (right < 0 && left < (std::numeric_limits<int64_t>::min)() - right)) {
+        return false;
+    }
+    result = left + right;
+    return true;
+}
+
+bool CheckedSubtractTimestamp(int64_t left, int64_t right, int64_t& result) {
+    if ((right > 0 && left < (std::numeric_limits<int64_t>::min)() + right) ||
+        (right < 0 && left > (std::numeric_limits<int64_t>::max)() + right)) {
+        return false;
+    }
+    result = left - right;
+    return true;
+}
+
+bool IsValidRescaledTimestamp(int64_t value) {
+    return value != (std::numeric_limits<int64_t>::min)() &&
+           value != (std::numeric_limits<int64_t>::max)();
 }
 
 } // namespace
@@ -134,6 +159,140 @@ bool MpegTsDemuxer::Open(TransportReadCallback reader, std::string& outError,
 }
 
 
+bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
+    if (!packet || !formatContext_ || packet->stream_index < 0 ||
+        static_cast<unsigned int>(packet->stream_index) >= formatContext_->nb_streams) {
+        return true;
+    }
+
+    AVStream* stream = formatContext_->streams[packet->stream_index];
+    const AVRational timeBase = stream->time_base;
+    if (timeBase.num <= 0 || timeBase.den <= 0) return true;
+
+    // Keep one shared offset: once a discontinuity is corrected on either
+    // track, the same offset is applied to every subsequent stream packet.
+    if (timestampDiscontinuityOffsetUs_ != 0) {
+        const int64_t offsetTicks = av_rescale_q(
+            timestampDiscontinuityOffsetUs_, AV_TIME_BASE_Q, timeBase);
+        if (!IsValidRescaledTimestamp(offsetTicks)) {
+            callbackError_ = "Timestamp discontinuity offset could not be represented in the stream time base.";
+            return false;
+        }
+        int64_t adjusted = 0;
+        if (packet->dts != AV_NOPTS_VALUE) {
+            if (!CheckedAddTimestamp(packet->dts, offsetTicks, adjusted)) {
+                callbackError_ = "Corrected packet DTS overflowed.";
+                return false;
+            }
+            packet->dts = adjusted;
+        }
+        if (packet->pts != AV_NOPTS_VALUE) {
+            if (!CheckedAddTimestamp(packet->pts, offsetTicks, adjusted)) {
+                callbackError_ = "Corrected packet PTS overflowed.";
+                return false;
+            }
+            packet->pts = adjusted;
+        }
+    }
+
+    if (!formatContext_->iformat ||
+        (formatContext_->iformat->flags & AVFMT_TS_DISCONT) == 0) {
+        return true;
+    }
+
+    const AVCodecParameters* parameters = stream->codecpar;
+    if (!parameters ||
+        (parameters->codec_type != AVMEDIA_TYPE_AUDIO &&
+         parameters->codec_type != AVMEDIA_TYPE_VIDEO)) {
+        return true;
+    }
+
+    auto& state = timestampTrackStates_[packet->stream_index];
+    if (!state.initialized) {
+        int64_t initialDtsUs = 0;
+        if (packet->pts != AV_NOPTS_VALUE) {
+            initialDtsUs = av_rescale_q(packet->pts, timeBase, AV_TIME_BASE_Q);
+            if (!IsValidRescaledTimestamp(initialDtsUs)) {
+                callbackError_ = "Initial packet PTS could not be represented on the shared media clock.";
+                return false;
+            }
+        }
+        state.nextDtsUs = initialDtsUs;
+        state.dtsUs = initialDtsUs;
+        state.initialized = true;
+    }
+
+    if (packet->dts != AV_NOPTS_VALUE) {
+        int64_t packetDtsUs = av_rescale_q_rnd(
+            packet->dts, timeBase, AV_TIME_BASE_Q,
+            static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX));
+        if (!IsValidRescaledTimestamp(packetDtsUs)) {
+            callbackError_ = "Packet DTS could not be represented on the shared media clock.";
+            return false;
+        }
+
+        const int64_t delta = packetDtsUs - state.nextDtsUs;
+        const bool largeJump =
+            delta > 10LL * AV_TIME_BASE || delta < -10LL * AV_TIME_BASE;
+        const bool unexpectedBackwardJump =
+            state.dtsUs > (std::numeric_limits<int64_t>::min)() + AV_TIME_BASE / 10 &&
+            packetDtsUs < state.dtsUs - AV_TIME_BASE / 10;
+        if (largeJump || unexpectedBackwardJump) {
+            int64_t newOffset = 0;
+            if (!CheckedSubtractTimestamp(timestampDiscontinuityOffsetUs_, delta, newOffset)) {
+                callbackError_ = "Accumulated timestamp discontinuity offset overflowed.";
+                return false;
+            }
+            const int64_t correctionTicks = av_rescale_q(delta, AV_TIME_BASE_Q, timeBase);
+            if (!IsValidRescaledTimestamp(correctionTicks)) {
+                callbackError_ = "Timestamp discontinuity correction could not be represented in the stream time base.";
+                return false;
+            }
+            int64_t corrected = 0;
+            if (!CheckedSubtractTimestamp(packet->dts, correctionTicks, corrected)) {
+                callbackError_ = "Discontinuity-corrected packet DTS overflowed.";
+                return false;
+            }
+            packet->dts = corrected;
+            if (packet->pts != AV_NOPTS_VALUE) {
+                if (!CheckedSubtractTimestamp(packet->pts, correctionTicks, corrected)) {
+                    callbackError_ = "Discontinuity-corrected packet PTS overflowed.";
+                    return false;
+                }
+                packet->pts = corrected;
+            }
+            timestampDiscontinuityOffsetUs_ = newOffset;
+            packetDtsUs -= delta;
+        }
+        state.nextDtsUs = packetDtsUs;
+        state.dtsUs = packetDtsUs;
+    } else {
+        state.dtsUs = state.nextDtsUs;
+    }
+
+    int64_t stepUs = 0;
+    if (parameters->codec_type == AVMEDIA_TYPE_AUDIO) {
+        if (parameters->sample_rate > 0) {
+            if (parameters->frame_size > 0) {
+                stepUs = (static_cast<int64_t>(AV_TIME_BASE) *
+                          parameters->frame_size) / parameters->sample_rate;
+            }
+        } else if (packet->duration > 0) {
+            stepUs = av_rescale_q(packet->duration, timeBase, AV_TIME_BASE_Q);
+        }
+    } else if (packet->duration > 0) {
+        stepUs = av_rescale_q(packet->duration, timeBase, AV_TIME_BASE_Q);
+    } else if (parameters->framerate.num > 0 && parameters->framerate.den > 0) {
+        stepUs = av_rescale_q(1, av_inv_q(parameters->framerate), AV_TIME_BASE_Q);
+    }
+
+    int64_t nextDts = 0;
+    if (stepUs > 0 && CheckedAddTimestamp(state.nextDtsUs, stepUs, nextDts)) {
+        state.nextDtsUs = nextDts;
+    }
+    return true;
+}
+
 bool MpegTsDemuxer::ReadNextPacket(DemuxedPacket& outPacket, std::string& outError) {
     outError.clear();
     outPacket = DemuxedVideoPacket{};
@@ -154,6 +313,11 @@ bool MpegTsDemuxer::ReadNextPacket(DemuxedPacket& outPacket, std::string& outErr
                 av_strerror(result, errorBuffer, sizeof(errorBuffer));
                 outError = std::string("MPEG-TS demux error: ") + errorBuffer;
             }
+            return false;
+        }
+        if (!CorrectPacketTimestamps(packet_)) {
+            av_packet_unref(packet_);
+            outError = callbackError_;
             return false;
         }
 
@@ -249,6 +413,11 @@ bool MpegTsDemuxer::ReadNextVideoPacket(DemuxedVideoPacket& outPacket, std::stri
                 av_strerror(result, errorBuffer, sizeof(errorBuffer));
                 outError = std::string("MPEG-TS demux error: ") + errorBuffer;
             }
+            return false;
+        }
+        if (!CorrectPacketTimestamps(packet_)) {
+            av_packet_unref(packet_);
+            outError = callbackError_;
             return false;
         }
 
@@ -352,6 +521,11 @@ bool MpegTsDemuxer::ReadNextAudioPacket(DemuxedAudioPacket& outPacket, std::stri
             }
             return false;
         }
+        if (!CorrectPacketTimestamps(packet_)) {
+            av_packet_unref(packet_);
+            outError = callbackError_;
+            return false;
+        }
 
         if (packet_->stream_index == audioStreamIndex_) {
             if (!IsUsablePacket(packet_)) {
@@ -445,6 +619,8 @@ void MpegTsDemuxer::Close() {
     audioStreamIndex_ = -1;
     pendingVideoPackets_.clear();
     pendingAudioPackets_.clear();
+    timestampTrackStates_.clear();
+    timestampDiscontinuityOffsetUs_ = 0;
     codecConfigDelivered_ = false;
     audioCodecConfigDelivered_ = false;
     opened_ = false;
