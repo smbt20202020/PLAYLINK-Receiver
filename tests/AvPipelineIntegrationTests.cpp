@@ -134,8 +134,9 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
                     return false;
                 }
             }
-            if (audio.sampleCount >
-                (std::numeric_limits<int64_t>::max)() - audio.ptsSamples) {
+            if (audio.ptsSamples >
+                (std::numeric_limits<int64_t>::max)() -
+                    static_cast<int64_t>(audio.sampleCount)) {
                 std::cerr << "Decoded audio end timestamp overflowed.\\n";
                 pipeline.Close();
                 return false;
