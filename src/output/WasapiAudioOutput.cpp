@@ -87,7 +87,8 @@ bool WasapiAudioOutput::GetPresentationDeadline(
         std::lock_guard<std::mutex> lock(audioClockMutex_);
         snapshot = audioClockSnapshot_;
     }
-    if (snapshot.deviceFrequency == 0 || snapshot.qpcFrequency == 0) return false;
+    if (snapshot.deviceFrequency == 0 || snapshot.qpcFrequency == 0 ||
+        snapshot.qpcPosition100ns == 0 || snapshot.publishedSteadyNs <= 0) return false;
 
     const int64_t steadyNowNs =
         std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -323,7 +324,8 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
             audioClock->GetPosition(&devicePosition, &qpcPosition100ns);
         // S_FALSE means the position sample was too slow to be considered
         // accurate. Keep the previous snapshot rather than publishing jitter.
-        if (clockResult != S_OK || devicePosition == 0) return;
+        if (clockResult != S_OK || devicePosition == 0 ||
+            qpcPosition100ns == 0) return;
 
         audioClockRateEstimator.Observe(
             devicePosition, qpcPosition100ns, audioClockFrequency);
