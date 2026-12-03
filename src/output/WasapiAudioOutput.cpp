@@ -228,6 +228,13 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         return;
     }
 
+    // The render buffer is now prepared. Release Start() to the receiver
+    // before the common A/V anchor so its first video frames can still meet
+    // their deadlines while this thread waits to start the audio device.
+    // active_ means prepared/scheduled here; cleanup clears it on any failure.
+    active_.store(true);
+    PublishStartup(true, {});
+
     // Prefill the WASAPI buffer before starting it at the receiver's common
     // monotonic anchor, so the first audible sample is not delayed by one
     // render-event period.
@@ -237,20 +244,18 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     if (stopRequested_.load()) {
-        PublishStartup(false, "Windows audio playback was stopped before the device started.");
         cleanup();
         return;
     }
 
     hr = audioClient->Start();
     if (FAILED(hr)) {
-        PublishStartup(false, "Windows audio device failed to start playback.");
+        PublishRuntimeError("Windows audio device failed to start playback (HRESULT " +
+                            std::to_string(static_cast<unsigned long>(hr)) + ").");
         cleanup();
         return;
     }
     clientStarted = true;
-    active_.store(true);
-    PublishStartup(true, {});
 
     while (!stopRequested_.load()) {
         const DWORD waitResult = WaitForSingleObject(renderEvent, 100);
