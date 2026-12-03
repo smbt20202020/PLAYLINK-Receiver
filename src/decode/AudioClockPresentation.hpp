@@ -109,6 +109,7 @@ inline bool TryMapAudioClockDeadline(const AudioClockSnapshot& snapshot,
     if (ptsSamples == (std::numeric_limits<int64_t>::min)() ||
         snapshot.mediaAnchorSamples == (std::numeric_limits<int64_t>::min)() ||
         snapshot.deviceFrequency == 0 || snapshot.qpcFrequency == 0 ||
+        snapshot.qpcPosition100ns == 0 ||
         !std::isfinite(snapshot.effectiveFrequency) ||
         snapshot.effectiveFrequency <= 0.0) {
         return false;
