@@ -315,7 +315,21 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
         return false;
     }
 
-    if (!activeConfig_.passphrase.empty()) {
+    if (activeConfig_.passphrase.empty()) {
+        // This receiver is frequently used with unencrypted SRT relays.
+        // Explicitly disable keying/encryption instead of relying on the
+        // linked libsrt build's defaults or a stale UI key-length value.
+        const int keyLen = 0;
+        const bool enforceEncryption = false;
+        if (srt_setsockopt(sock, 0, SRTO_PBKEYLEN, &keyLen, sizeof(keyLen)) == SRT_ERROR ||
+            srt_setsockopt(sock, 0, SRTO_ENFORCEDENCRYPTION,
+                           &enforceEncryption, sizeof(enforceEncryption)) == SRT_ERROR) {
+            outError = std::string("Could not disable SRT encryption: ") + srt_getlasterror_str();
+            srt_close(sock);
+            freeaddrinfo(res);
+            return false;
+        }
+    } else {
         const int keyLen = activeConfig_.pbKeyLen;
         if (srt_setsockopt(sock, 0, SRTO_PBKEYLEN, &keyLen, sizeof(keyLen)) == SRT_ERROR ||
             srt_setsockopt(sock, 0, SRTO_PASSPHRASE,
