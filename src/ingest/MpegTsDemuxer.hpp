@@ -83,6 +83,7 @@ private:
         int64_t ptsDiscontinuityOffsetUs = 0;
         bool hasPtsDtsOffset = false;
         int64_t lastPtsDtsOffsetUs = 0;
+        unsigned int diagnosticPacketCount = 0;
     };
     std::unordered_map<int, TimestampTrackState> timestampTrackStates_;
     bool hasLastTimestampUs_ = false;
