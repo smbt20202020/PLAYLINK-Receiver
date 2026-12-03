@@ -244,8 +244,13 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         };
         const auto waitForVideoDeadline = [&](int64_t ptsSamples) -> bool {
             int64_t deadlineNs = 0;
-            if (!scheduler.DeadlineFor(ptsSamples, deadlineNs)) return false;
-            const auto deadline = std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadlineNs));
+            const bool audioClockMapped = audioOutputActive &&
+                audioOutput.GetPresentationDeadline(ptsSamples, deadlineNs);
+            if (!audioClockMapped && !scheduler.DeadlineFor(ptsSamples, deadlineNs)) {
+                return false;
+            }
+            const auto deadline = std::chrono::steady_clock::time_point(
+                std::chrono::nanoseconds(deadlineNs));
             return decode::WaitUntilPresentationDeadline(
                 deadline, [this]() { return stopRequested_.load(); });
         };
