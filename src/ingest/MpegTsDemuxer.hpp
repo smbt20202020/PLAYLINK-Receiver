@@ -79,9 +79,9 @@ private:
         bool initialized = false;
         int64_t nextDtsUs = 0;
         int64_t dtsUs = 0;
+        int64_t discontinuityOffsetUs = 0;
     };
     std::unordered_map<int, TimestampTrackState> timestampTrackStates_;
-    int64_t timestampDiscontinuityOffsetUs_ = 0;
     bool hasLastTimestampUs_ = false;
     int64_t lastTimestampUs_ = 0;
     AVFormatContext* formatContext_ = nullptr;
