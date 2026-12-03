@@ -385,7 +385,23 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
     freeaddrinfo(res);
 
     if (statusCode == SRT_ERROR) {
-        outError = std::string("SRT connection failed: ") + srt_getlasterror_str();
+        // Capture libsrt's thread-local error before making any further SRT
+        // calls; otherwise cleanup/state queries can overwrite the cause.
+        int systemError = 0;
+        const int srtErrorCode = srt_getlasterror(&systemError);
+        const char* rawErrorText = srt_getlasterror_str();
+        const std::string errorText =
+            rawErrorText != nullptr && rawErrorText[0] != '\\0'
+                ? rawErrorText
+                : "libsrt did not provide an error description";
+        const int socketState = static_cast<int>(srt_getsockstate(sock));
+
+        outError = "SRT connection failed: " + errorText +
+                   " (libsrt error=" + std::to_string(srtErrorCode) +
+                   ", system error=" + std::to_string(systemError) +
+                   ", socket state=" + std::to_string(socketState) +
+                   ", endpoint=" + activeConfig_.host + ":" +
+                   std::to_string(activeConfig_.port) + ").";
         srt_close(sock);
         return false;
     }
