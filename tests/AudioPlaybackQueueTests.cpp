@@ -40,6 +40,15 @@ int main() {
     assert(!playlink::decode::TryGetAudioSilenceFrames(
         -100, (std::numeric_limits<int64_t>::max)(), silenceFrames));
     assert(silenceFrames == 0);
+
+    uint64_t remainingSilence = 150;
+    assert(playlink::decode::ConsumeLeadingAudioSilenceFrames(remainingSilence, 64) == 64);
+    assert(remainingSilence == 86);
+    assert(playlink::decode::ConsumeLeadingAudioSilenceFrames(remainingSilence, 100) == 86);
+    assert(remainingSilence == 0);
+    assert(playlink::decode::ConsumeLeadingAudioSilenceFrames(remainingSilence, 32) == 0);
+    assert(remainingSilence == 0);
+
     AudioPlaybackQueue queue({8, 8U * 2U * sizeof(float)});
     auto first = MakeFrame(5, 1000, 1.0F);
     auto second = MakeFrame(3, 1005, 10.0F);
