@@ -23,7 +23,7 @@ public:
     bool Start(decode::AudioPlaybackQueue& queue, int64_t mediaAnchorSamples, int64_t startAtMonotonicNs, std::string& outError);
     void Stop();
     bool IsActive() const noexcept { return active_.load(); }
-    bool GetLastError(std::string& outError) const;
+    bool GetRuntimeError(std::string& outError) const;
 
 private:
     void Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnchorSamples, int64_t startAtMonotonicNs) noexcept;
