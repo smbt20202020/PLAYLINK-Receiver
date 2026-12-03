@@ -286,8 +286,29 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
             for (auto& trackEntry : timestampTrackStates_) {
                 auto& trackState = trackEntry.second;
                 if (!trackState.initialized) continue;
-                if (trackEntry.first == packet->stream_index &&
-                    !firstPacketForTrack) continue;
+
+                if (firstPacketForTrack) {
+                    // A late-starting track seeded its own state from the
+                    // discontinuous first packet. Shift only that new state;
+                    // previously active tracks remain on the shared baseline.
+                    if (trackEntry.first != packet->stream_index) continue;
+                } else {
+                    // For an already-active detecting track, its expectation
+                    // is the pre-jump baseline and must not be shifted. Other
+                    // tracks are shifted only if their most recent timestamp
+                    // is closer to the jumped packet than to that baseline.
+                    if (trackEntry.first == packet->stream_index) continue;
+                    const long double distanceToJump =
+                        static_cast<long double>(trackState.dtsUs) - packetDtsUs;
+                    const long double distanceToBaseline =
+                        static_cast<long double>(trackState.dtsUs) - state.nextDtsUs;
+                    const long double absJump =
+                        distanceToJump < 0 ? -distanceToJump : distanceToJump;
+                    const long double absBaseline =
+                        distanceToBaseline < 0 ? -distanceToBaseline : distanceToBaseline;
+                    if (absJump >= absBaseline) continue;
+                }
+
                 int64_t shiftedNextDts = 0;
                 int64_t shiftedDts = 0;
                 if (!CheckedSubtractTimestamp(trackState.nextDtsUs, delta,
