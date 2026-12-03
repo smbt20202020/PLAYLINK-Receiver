@@ -112,6 +112,10 @@ add_executable(PlaylinkAudioSampleBufferTests tests/AudioSampleBufferTests.cpp)
 target_include_directories(PlaylinkAudioSampleBufferTests PRIVATE src)
 add_test(NAME PlaylinkAudioSampleBufferTests COMMAND PlaylinkAudioSampleBufferTests)
 
+add_executable(PlaylinkAudioClockPresentationTests tests/AudioClockPresentationTests.cpp)
+target_include_directories(PlaylinkAudioClockPresentationTests PRIVATE src)
+add_test(NAME PlaylinkAudioClockPresentationTests COMMAND PlaylinkAudioClockPresentationTests)
+
 add_executable(PlaylinkMediaTimelineTests tests/MediaTimelineTests.cpp)
 target_include_directories(PlaylinkMediaTimelineTests PRIVATE src)
 add_test(NAME PlaylinkMediaTimelineTests COMMAND PlaylinkMediaTimelineTests)
