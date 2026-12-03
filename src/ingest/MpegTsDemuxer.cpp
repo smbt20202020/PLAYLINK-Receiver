@@ -641,7 +641,6 @@ void MpegTsDemuxer::Close() {
         avio_context_free(&ioContext_);
     }
     timestampTrackStates_.clear();
-    timestampDiscontinuityOffsetUs_ = 0;
     hasLastTimestampUs_ = false;
     lastTimestampUs_ = 0;
 #endif
