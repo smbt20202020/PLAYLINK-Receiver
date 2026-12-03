@@ -115,7 +115,7 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
             }
             if (lastAudioPts != (std::numeric_limits<int64_t>::min)() &&
                 audio.ptsSamples < lastAudioPts) {
-                std::cerr << "Decoded audio PTS moved backwards.\\n";
+                std::cerr << "Decoded audio PTS moved backwards.\n";
                 pipeline.Close();
                 return false;
             }
@@ -129,7 +129,7 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
                 if (continuityError < -2.0L || continuityError > 2.0L) {
                     std::cerr << "Decoded audio PTS discontinuity: "
                               << static_cast<double>(continuityError)
-                              << " samples between consecutive PCM blocks.\\n";
+                              << " samples between consecutive PCM blocks.\n";
                     pipeline.Close();
                     return false;
                 }
@@ -137,7 +137,7 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
             if (audio.ptsSamples >
                 (std::numeric_limits<int64_t>::max)() -
                     static_cast<int64_t>(audio.sampleCount)) {
-                std::cerr << "Decoded audio end timestamp overflowed.\\n";
+                std::cerr << "Decoded audio end timestamp overflowed.\n";
                 pipeline.Close();
                 return false;
             }
@@ -205,13 +205,13 @@ int main() {
     if (!scheduler.Observe(playlink::decode::ScheduledMediaKind::Video, firstVideoPts) ||
         !scheduler.Observe(playlink::decode::ScheduledMediaKind::Audio, firstAudioPts) ||
         !scheduler.TryStart(1000000000, plan)) {
-        std::cerr << "The presentation scheduler rejected decoded A/V timestamps.\\n";
+        std::cerr << "The presentation scheduler rejected decoded A/V timestamps.\n";
         return 4;
     }
     const int64_t expectedAnchor = (std::min)(firstVideoPts, firstAudioPts);
     if (plan.mediaAnchorSamples != expectedAnchor ||
         plan.monotonicAnchorNs != 1250000000) {
-        std::cerr << "The presentation scheduler produced an invalid A/V anchor.\\n";
+        std::cerr << "The presentation scheduler produced an invalid A/V anchor.\n";
         return 5;
     }
     int64_t videoDeadline = 0;
@@ -220,7 +220,7 @@ int main() {
         !scheduler.DeadlineFor(firstAudioPts, audioDeadline) ||
         videoDeadline < plan.monotonicAnchorNs ||
         audioDeadline < plan.monotonicAnchorNs) {
-        std::cerr << "The presentation scheduler produced an invalid decoded-frame deadline.\\n";
+        std::cerr << "The presentation scheduler produced an invalid decoded-frame deadline.\n";
         return 6;
     }
 
