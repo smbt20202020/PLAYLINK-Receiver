@@ -23,10 +23,12 @@ public:
     bool Start(decode::AudioPlaybackQueue& queue, int64_t mediaAnchorSamples, int64_t startAtMonotonicNs, std::string& outError);
     void Stop();
     bool IsActive() const noexcept { return active_.load(); }
+    bool GetLastError(std::string& outError) const;
 
 private:
     void Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnchorSamples, int64_t startAtMonotonicNs) noexcept;
     void PublishStartup(bool success, const std::string& error);
+    void PublishRuntimeError(const std::string& error);
 
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> active_{false};
@@ -36,6 +38,8 @@ private:
     bool startupComplete_ = false;
     bool startupSucceeded_ = false;
     std::string startupError_;
+    mutable std::mutex runtimeErrorMutex_;
+    std::string runtimeError_;
 };
 
 } // namespace playlink::output
