@@ -23,4 +23,14 @@ inline bool TryGetAudioSilenceFrames(int64_t mediaAnchorSamples,
     return true;
 }
 
+// Consume the portion of a render request that must remain silent before
+// the first queued audio sample reaches the shared presentation anchor.
+inline uint64_t ConsumeLeadingAudioSilenceFrames(uint64_t& remainingFrames,
+                                                 uint64_t requestedFrames) noexcept {
+    const uint64_t silentFrames =
+        requestedFrames < remainingFrames ? requestedFrames : remainingFrames;
+    remainingFrames -= silentFrames;
+    return silentFrames;
+}
+
 } // namespace playlink::decode
