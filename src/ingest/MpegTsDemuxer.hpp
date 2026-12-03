@@ -4,6 +4,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -73,6 +74,14 @@ private:
 #if defined(PLAYLINK_HAS_FFMPEG)
     static int ReadCallback(void* opaque, uint8_t* buffer, int bufferSize);
     int ReadTransport(uint8_t* buffer, int bufferSize);
+    bool CorrectPacketTimestamps(AVPacket* packet);
+    struct TimestampTrackState {
+        bool initialized = false;
+        int64_t nextDtsUs = 0;
+        int64_t dtsUs = 0;
+    };
+    std::unordered_map<int, TimestampTrackState> timestampTrackStates_;
+    int64_t timestampDiscontinuityOffsetUs_ = 0;
     AVFormatContext* formatContext_ = nullptr;
     AVIOContext* ioContext_ = nullptr;
     AVPacket* packet_ = nullptr;
