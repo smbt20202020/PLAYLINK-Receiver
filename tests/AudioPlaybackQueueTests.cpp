@@ -118,6 +118,19 @@ int main() {
     assert(aligned[10] == 10.0F && aligned[12] == 11.0F);
     assert(aligned[14] == 0.0F && aligned[15] == 0.0F);
 
+    // Partial render reads carry the expected cursor across calls: the
+    // second half of a gap is silence, followed by the correctly timed block.
+    AudioPlaybackQueue partialGapQueue;
+    assert(partialGapQueue.Push(MakeFrame(3, 300, 15.0F)));
+    assert(partialGapQueue.Push(MakeFrame(2, 305, 25.0F)));
+    assert(partialGapQueue.ReadAligned(aligned.data(), 4, 300) == 3);
+    assert(aligned[0] == 15.0F && aligned[4] == 17.0F);
+    assert(aligned[6] == 0.0F && aligned[7] == 0.0F);
+    assert(partialGapQueue.ReadAligned(aligned.data(), 4, 304) == 2);
+    assert(aligned[0] == 0.0F && aligned[1] == 0.0F);
+    assert(aligned[2] == 25.0F && aligned[4] == 26.0F);
+    assert(aligned[6] == 0.0F && aligned[7] == 0.0F);
+
     // Overlapping blocks are trimmed so a media sample is not played twice.
     AudioPlaybackQueue overlapQueue;
     assert(overlapQueue.Push(MakeFrame(4, 200, 20.0F)));
