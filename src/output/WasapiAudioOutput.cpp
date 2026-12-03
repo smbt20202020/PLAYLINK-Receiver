@@ -87,7 +87,7 @@ bool WasapiAudioOutput::GetPresentationDeadline(
         std::lock_guard<std::mutex> lock(audioClockMutex_);
         snapshot = audioClockSnapshot_;
     }
-    if (snapshot.publishedSteadyNs <= 0) return false;
+    if (snapshot.deviceFrequency == 0 || snapshot.qpcFrequency == 0) return false;
 
     const int64_t steadyNowNs =
         std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -415,6 +415,7 @@ void WasapiAudioOutput::Stop() {
     stopRequested_.store(true);
     if (thread_.joinable()) thread_.join();
     active_.store(false);
+    ClearAudioClock();
 }
 
 bool WasapiAudioOutput::GetRuntimeError(std::string& outError) const {
