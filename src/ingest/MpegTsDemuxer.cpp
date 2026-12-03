@@ -234,8 +234,9 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
             return false;
         }
 
+        int64_t delta = 0;
+        bool discontinuityDetected = false;
         if (!firstPacketForTrack) {
-            int64_t delta = 0;
             if (!CheckedSubtractTimestamp(packetDtsUs, state.nextDtsUs, delta)) {
                 callbackError_ = "Packet DTS delta overflowed while checking for a discontinuity.";
                 return false;
@@ -245,65 +246,71 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
             const bool unexpectedBackwardJump =
                 state.dtsUs > (std::numeric_limits<int64_t>::min)() + AV_TIME_BASE / 10 &&
                 packetDtsUs < state.dtsUs - AV_TIME_BASE / 10;
-            if (largeJump || unexpectedBackwardJump) {
-                int64_t newOffset = 0;
-                if (!CheckedSubtractTimestamp(timestampDiscontinuityOffsetUs_, delta, newOffset)) {
-                    callbackError_ = "Accumulated timestamp discontinuity offset overflowed.";
-                    return false;
-                }
-                const int64_t correctionTicks = av_rescale_q(delta, AV_TIME_BASE_Q, timeBase);
-                if (!IsValidRescaledTimestamp(correctionTicks)) {
-                    callbackError_ = "Timestamp discontinuity correction could not be represented in the stream time base.";
-                    return false;
-                }
-                int64_t corrected = 0;
-                if (!CheckedSubtractTimestamp(packet->dts, correctionTicks, corrected)) {
-                    callbackError_ = "Discontinuity-corrected packet DTS overflowed.";
-                    return false;
-                }
-                packet->dts = corrected;
-                if (packet->pts != AV_NOPTS_VALUE) {
-                    if (!CheckedSubtractTimestamp(packet->pts, correctionTicks, corrected)) {
-                        callbackError_ = "Discontinuity-corrected packet PTS overflowed.";
-                        return false;
-                    }
-                    packet->pts = corrected;
-                }
-                // Stored per-stream expectations share the same media
-                // timeline. Shift every initialized track when the global
-                // offset changes, otherwise a track whose first post-jump
-                // packet lacked DTS can later undo the correction.
-                for (auto& trackEntry : timestampTrackStates_) {
-                    auto& trackState = trackEntry.second;
-                    if (!trackState.initialized) continue;
-                    // The detecting track already has an expected timestamp
-                    // on the pre-jump timeline. Only shift it when this is
-                    // its first observed packet; otherwise shifting it would
-                    // apply the same correction twice.
-                    if (trackEntry.first == packet->stream_index &&
-                        !firstPacketForTrack) continue;
-                    int64_t shiftedNextDts = 0;
-                    int64_t shiftedDts = 0;
-                    if (!CheckedSubtractTimestamp(trackState.nextDtsUs, delta,
-                                                  shiftedNextDts) ||
-                        !CheckedSubtractTimestamp(trackState.dtsUs, delta,
-                                                  shiftedDts)) {
-                        callbackError_ = "Per-stream timestamp reference overflowed while applying a shared discontinuity correction.";
-                        return false;
-                    }
-                    trackState.nextDtsUs = shiftedNextDts;
-                    trackState.dtsUs = shiftedDts;
-                }
-                av_log(formatContext_, AV_LOG_WARNING,
-                       "PLAYLINK corrected timestamp jump on stream %d: delta=%lld us, shared offset=%lld us\\n",
-                       packet->stream_index, static_cast<long long>(delta),
-                       static_cast<long long>(newOffset));
-                timestampDiscontinuityOffsetUs_ = newOffset;
-                packetDtsUs = state.nextDtsUs;
+            discontinuityDetected = largeJump || unexpectedBackwardJump;
+        } else if (hasLastTimestampUs_) {
+            if (!CheckedSubtractTimestamp(packetDtsUs, lastTimestampUs_, delta)) {
+                callbackError_ = "Inter-stream DTS delta overflowed while checking for a discontinuity.";
+                return false;
             }
+            discontinuityDetected =
+                delta > 10LL * AV_TIME_BASE || delta < -10LL * AV_TIME_BASE;
+        }
+
+        if (discontinuityDetected) {
+            int64_t newOffset = 0;
+            if (!CheckedSubtractTimestamp(timestampDiscontinuityOffsetUs_, delta, newOffset)) {
+                callbackError_ = "Accumulated timestamp discontinuity offset overflowed.";
+                return false;
+            }
+            const int64_t correctionTicks = av_rescale_q(delta, AV_TIME_BASE_Q, timeBase);
+            if (!IsValidRescaledTimestamp(correctionTicks)) {
+                callbackError_ = "Timestamp discontinuity correction could not be represented in the stream time base.";
+                return false;
+            }
+            int64_t corrected = 0;
+            if (!CheckedSubtractTimestamp(packet->dts, correctionTicks, corrected)) {
+                callbackError_ = "Discontinuity-corrected packet DTS overflowed.";
+                return false;
+            }
+            packet->dts = corrected;
+            if (packet->pts != AV_NOPTS_VALUE) {
+                if (!CheckedSubtractTimestamp(packet->pts, correctionTicks, corrected)) {
+                    callbackError_ = "Discontinuity-corrected packet PTS overflowed.";
+                    return false;
+                }
+                packet->pts = corrected;
+            }
+            // Keep every initialized track on the same corrected media
+            // timeline. A new track's first packet may already have seeded
+            // its expectation with the discontinuous timestamp.
+            for (auto& trackEntry : timestampTrackStates_) {
+                auto& trackState = trackEntry.second;
+                if (!trackState.initialized) continue;
+                if (trackEntry.first == packet->stream_index &&
+                    !firstPacketForTrack) continue;
+                int64_t shiftedNextDts = 0;
+                int64_t shiftedDts = 0;
+                if (!CheckedSubtractTimestamp(trackState.nextDtsUs, delta,
+                                              shiftedNextDts) ||
+                    !CheckedSubtractTimestamp(trackState.dtsUs, delta,
+                                              shiftedDts)) {
+                    callbackError_ = "Per-stream timestamp reference overflowed while applying a shared discontinuity correction.";
+                    return false;
+                }
+                trackState.nextDtsUs = shiftedNextDts;
+                trackState.dtsUs = shiftedDts;
+            }
+            av_log(formatContext_, AV_LOG_WARNING,
+                   "PLAYLINK corrected timestamp jump on stream %d: delta=%lld us, shared offset=%lld us\\n",
+                   packet->stream_index, static_cast<long long>(delta),
+                   static_cast<long long>(newOffset));
+            timestampDiscontinuityOffsetUs_ = newOffset;
+            packetDtsUs = state.nextDtsUs;
         }
         state.nextDtsUs = packetDtsUs;
         state.dtsUs = packetDtsUs;
+        lastTimestampUs_ = packetDtsUs;
+        hasLastTimestampUs_ = true;
     } else {
         state.dtsUs = state.nextDtsUs;
     }
