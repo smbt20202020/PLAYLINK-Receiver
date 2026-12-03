@@ -357,7 +357,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                         if (audioQueue.GetStats().queuedSamples > 0 &&
                             audioOutput.Start(audioQueue, plan.mediaAnchorSamples, plan.monotonicAnchorNs, audioError)) {
                             audioOutputActive = true;
-                            report("Windows audio playback active (WASAPI, 48 kHz stereo).");
+                            report("Windows audio playback prepared and scheduled on the shared A/V clock (WASAPI, 48 kHz stereo).");
                         } else {
                             audioQueue.Clear();
                             report("Windows audio playback unavailable; continuing video reception. " +
