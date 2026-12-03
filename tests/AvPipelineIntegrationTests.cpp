@@ -85,6 +85,7 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
     int audioCount = 0;
     int64_t lastVideoPts = (std::numeric_limits<int64_t>::min)();
     int64_t lastAudioPts = (std::numeric_limits<int64_t>::min)();
+    int64_t lastAudioEndPts = (std::numeric_limits<int64_t>::min)();
     firstVideoPts = (std::numeric_limits<int64_t>::min)();
     firstAudioPts = (std::numeric_limits<int64_t>::min)();
 
@@ -114,13 +115,35 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
             }
             if (lastAudioPts != (std::numeric_limits<int64_t>::min)() &&
                 audio.ptsSamples < lastAudioPts) {
-                std::cerr << "Decoded audio PTS moved backwards.\n";
+                std::cerr << "Decoded audio PTS moved backwards.\\n";
+                pipeline.Close();
+                return false;
+            }
+            // The render queue consumes PCM in FIFO order after startup. Verify
+            // that each decoded block begins where the preceding block ended;
+            // otherwise FIFO playback would hide gaps or overlaps in the media clock.
+            if (lastAudioEndPts != (std::numeric_limits<int64_t>::min)()) {
+                const long double continuityError =
+                    static_cast<long double>(audio.ptsSamples) -
+                    static_cast<long double>(lastAudioEndPts);
+                if (continuityError < -2.0L || continuityError > 2.0L) {
+                    std::cerr << "Decoded audio PTS discontinuity: "
+                              << static_cast<double>(continuityError)
+                              << " samples between consecutive PCM blocks.\\n";
+                    pipeline.Close();
+                    return false;
+                }
+            }
+            if (audio.sampleCount >
+                (std::numeric_limits<int64_t>::max)() - audio.ptsSamples) {
+                std::cerr << "Decoded audio end timestamp overflowed.\\n";
                 pipeline.Close();
                 return false;
             }
             if (firstAudioPts == (std::numeric_limits<int64_t>::min)())
                 firstAudioPts = audio.ptsSamples;
             lastAudioPts = audio.ptsSamples;
+            lastAudioEndPts = audio.ptsSamples + audio.sampleCount;
             ++audioCount;
         } else {
             if (video.pixels.empty() || video.width != 64 || video.height != 64 ||
