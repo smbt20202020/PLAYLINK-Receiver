@@ -86,9 +86,9 @@ void EncodePesTimestamp(uint8_t* bytes, uint64_t timestamp, uint8_t prefix) {
 
 // Inject a genuine mid-stream PES timestamp jump while preserving TS packet
 // boundaries and continuity counters.
-bool InjectTimestampJump(std::vector<uint8_t>& bytes, std::size_t& changedPesPackets) {
+bool InjectTimestampJump(std::vector<uint8_t>& bytes, int64_t jump90kHz,
+                         std::size_t& changedPesPackets) {
     constexpr std::size_t kTransportPacketSize = 188;
-    constexpr uint64_t kJump90kHz = 30ULL * 90000ULL;
     changedPesPackets = 0;
     if (bytes.size() < kTransportPacketSize * 4) return false;
 
@@ -116,9 +116,9 @@ bool InjectTimestampJump(std::vector<uint8_t>& bytes, std::size_t& changedPesPac
             payloadOffset + 9 + headerLength > kTransportPacketSize) continue;
 
         const uint8_t ptsPrefix = timestampFlags == 3 ? 3 : 2;
-        EncodePesTimestamp(pes + 9, DecodePesTimestamp(pes + 9) + kJump90kHz, ptsPrefix);
+        EncodePesTimestamp(pes + 9, DecodePesTimestamp(pes + 9) + static_cast<uint64_t>(jump90kHz), ptsPrefix);
         if (timestampFlags == 3) {
-            EncodePesTimestamp(pes + 14, DecodePesTimestamp(pes + 14) + kJump90kHz, 1);
+            EncodePesTimestamp(pes + 14, DecodePesTimestamp(pes + 14) + static_cast<uint64_t>(jump90kHz), 1);
         }
         ++changedPesPackets;
     }
@@ -264,14 +264,16 @@ int main() {
     // Shift all PES timestamps after the first tenth of the stream by
     // 30 seconds, then verify the real demux/decode path remains continuous.
     std::vector<uint8_t> unmodifiedFixture = source->bytes;
-    std::vector<uint8_t> discontinuousFixture = unmodifiedFixture;
-    std::size_t changedPesPackets = 0;
-    if (!InjectTimestampJump(discontinuousFixture, changedPesPackets)) {
-        std::cerr << "Could not inject a timestamp jump into the MPEG-TS fixture.\n";
-        return 7;
+    for (const int64_t jump90kHz : { 30LL * 90000LL, -30000LL }) {
+        std::vector<uint8_t> discontinuousFixture = unmodifiedFixture;
+        std::size_t changedPesPackets = 0;
+        if (!InjectTimestampJump(discontinuousFixture, jump90kHz, changedPesPackets)) {
+            std::cerr << "Could not inject a timestamp jump into the MPEG-TS fixture.\n";
+            return 7;
+        }
+        source->bytes = std::move(discontinuousFixture);
+        if (!RunPass(pipeline, source, 20, 80, firstVideoPts, firstAudioPts)) return 8;
     }
-    source->bytes = std::move(discontinuousFixture);
-    if (!RunPass(pipeline, source, 20, 80, firstVideoPts, firstAudioPts)) return 8;
     source->bytes = std::move(unmodifiedFixture);
 
     // Feed timestamps produced by the real MPEG-TS demuxer and FFmpeg
