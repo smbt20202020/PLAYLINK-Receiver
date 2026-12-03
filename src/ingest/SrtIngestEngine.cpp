@@ -318,11 +318,14 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
         return false;
     }
 
-    // Keep receive polling non-blocking in both Caller and Listener modes.
-    // The demuxer owns its bounded wait/retry policy on the ingest worker.
-    const bool receiveSync = false;
+    // SRTO_RCVSYN also controls whether srt_connect/srt_accept is
+    // synchronous. Caller mode must keep it enabled until the handshake
+    // completes; otherwise srt_connect returns while the socket is still
+    // SRTS_CONNECTING and the first receive fails with SRT_ENOCONN.
+    // Listener mode needs non-blocking accept so the worker can poll safely.
+    const bool receiveSync = (activeConfig_.role == playlink::core::TransportRole::Caller);
     if (srt_setsockopt(sock, 0, SRTO_RCVSYN, &receiveSync, sizeof(receiveSync)) == SRT_ERROR) {
-        outError = std::string("Could not enable non-blocking SRT receive: ") + srt_getlasterror_str();
+        outError = std::string("Could not configure SRT connection/receive mode: ") + srt_getlasterror_str();
         srt_close(sock);
         freeaddrinfo(res);
         return false;
@@ -415,6 +418,18 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
                    ", socket state=" + std::to_string(socketState) +
                    ", endpoint=" + activeConfig_.host + ":" +
                    std::to_string(activeConfig_.port) + ").";
+        srt_close(sock);
+        return false;
+    }
+
+    // The Caller handshake has completed with SRTO_RCVSYN enabled.
+    // Switch only the receive operation to non-blocking after connect so
+    // PollPacket can safely return to the demuxer when no packet is ready.
+    const bool nonBlockingReceive = false;
+    if (srt_setsockopt(sock, 0, SRTO_RCVSYN,
+                       &nonBlockingReceive, sizeof(nonBlockingReceive)) == SRT_ERROR) {
+        outError = std::string("SRT connected, but non-blocking receive setup failed: ") +
+                   srt_getlasterror_str();
         srt_close(sock);
         return false;
     }
