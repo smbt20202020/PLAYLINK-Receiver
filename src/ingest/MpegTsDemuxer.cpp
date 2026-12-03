@@ -184,6 +184,22 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
     }
 
     auto& state = timestampTrackStates_[packet->stream_index];
+    // Temporary CI diagnostics: capture packet timestamps around the injected
+    // discontinuity so we can distinguish missing DTS from a PTS/DTS offset jump.
+    if (parameters->codec_type == AVMEDIA_TYPE_VIDEO &&
+        state.diagnosticPacketCount < 100) {
+        const int64_t diagnosticPtsUs = packet->pts == AV_NOPTS_VALUE
+            ? AV_NOPTS_VALUE : av_rescale_q(packet->pts, timeBase, AV_TIME_BASE_Q);
+        const int64_t diagnosticDtsUs = packet->dts == AV_NOPTS_VALUE
+            ? AV_NOPTS_VALUE : av_rescale_q(packet->dts, timeBase, AV_TIME_BASE_Q);
+        av_log(formatContext_, AV_LOG_WARNING,
+               "PLAYLINK video packet diagnostic #%u: pts=%lld us dts=%lld us duration=%lld\\n",
+               state.diagnosticPacketCount,
+               static_cast<long long>(diagnosticPtsUs),
+               static_cast<long long>(diagnosticDtsUs),
+               static_cast<long long>(packet->duration));
+        ++state.diagnosticPacketCount;
+    }
     // Discontinuities are tracked per elementary stream. MPEG-TS may repair
     // PCR-derived timestamps for one stream while another stream's PES clock
     // remains discontinuous; a single global offset would then shift healthy
