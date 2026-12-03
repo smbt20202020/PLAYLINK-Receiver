@@ -171,9 +171,11 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
     }
 
     int64_t firstQueuedAudioPts = (std::numeric_limits<int64_t>::min)();
+    const int64_t maxTimestamp = (std::numeric_limits<int64_t>::max)();
     if (!queue.PeekNextPtsSamples(firstQueuedAudioPts) ||
-        firstQueuedAudioPts < mediaAnchorSamples) {
-        PublishStartup(false, "The initial audio timestamp is unavailable or precedes the shared presentation anchor.");
+        firstQueuedAudioPts < mediaAnchorSamples ||
+        (mediaAnchorSamples < 0 && firstQueuedAudioPts > maxTimestamp + mediaAnchorSamples)) {
+        PublishStartup(false, "The initial audio timestamp is unavailable or outside the shared presentation timeline.");
         cleanup();
         return;
     }
