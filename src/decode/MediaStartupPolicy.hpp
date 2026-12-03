@@ -15,6 +15,15 @@ constexpr bool ShouldFallbackToVideoOnly(bool expectAudio,
            elapsedNs >= timeoutNs;
 }
 
+// Do not start the audio device until enough decoded PCM is queued to cover
+// its initial render buffer and the first video-presentation interval.
+constexpr bool HasMinimumAudioPrebuffer(std::size_t bufferedSamples,
+                                        std::size_t incomingSamples,
+                                        std::size_t minimumSamples) noexcept {
+    if (bufferedSamples >= minimumSamples) return true;
+    return incomingSamples >= minimumSamples - bufferedSamples;
+}
+
 constexpr bool StartupBufferWouldExceedLimits(std::size_t bufferedItems,
                                                std::size_t bufferedBytes,
                                                std::size_t incomingBytes,
