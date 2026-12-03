@@ -11,6 +11,9 @@ public:
         : planner_(expectVideo, expectAudio, startupLeadNs) {}
     bool IsValid() const noexcept { return planner_.IsValid(); }
     bool IsStarted() const noexcept { return planner_.IsStarted(); }
+    bool HasAllExpectedTimestamps() const noexcept {
+        return planner_.HasAllExpectedTimestamps();
+    }
     bool Observe(ScheduledMediaKind kind, int64_t ptsSamples) noexcept {
         return planner_.Observe(kind, ptsSamples);
     }
