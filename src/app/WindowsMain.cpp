@@ -287,10 +287,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         AddLabel(hwnd, L"Install Blackmagic Desktop Video drivers separately. Output mode follows the incoming video format.",
                  48, 410, 635, 22);
 
-        AddControl(hwnd, L"BUTTON", L"Receiver status", BS_GROUPBOX, 24, 430, 690, 105);
+        AddControl(hwnd, L"BUTTON", L"Receiver status", BS_GROUPBOX, 24, 430, 690, 120);
         g_status = AddControl(hwnd, L"STATIC",
             L"Ready. Configure the SRT endpoint and select Start reception.",
-            SS_LEFT, 48, 465, 635, 45);
+            SS_LEFT | SS_NOPREFIX, 48, 462, 635, 78);
 
         AddControl(hwnd, L"BUTTON", L"Live preview", BS_GROUPBOX, 730, 95, 355, 440);
         AddControl(hwnd, L"STATIC", L"Decoded video preview (BGRA)", SS_LEFT, 748, 105, 320, 20);
