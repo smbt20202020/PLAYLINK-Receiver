@@ -27,6 +27,7 @@ public:
         std::size_t blocks = 0;
         uint64_t samplesWritten = 0;
         uint64_t samplesRead = 0;
+        uint64_t samplesDiscarded = 0;
         uint64_t rejectedBlocks = 0;
     };
 
@@ -113,6 +114,93 @@ public:
             }
         }
         return written;
+    }
+
+    // Fills one contiguous section of the render timeline. Gaps and
+    // underruns remain silence; samples older than expectedPtsSamples are
+    // discarded, and overlapping blocks are trimmed before copying.
+    // The return value counts audio frames copied (not silence frames).
+    std::size_t ReadAligned(float* output, std::size_t maxFrames,
+                            int64_t expectedPtsSamples) {
+        if (!output || maxFrames == 0 ||
+            maxFrames > (std::numeric_limits<std::size_t>::max)() / 2U ||
+            maxFrames > static_cast<std::size_t>((std::numeric_limits<int64_t>::max)())) {
+            return 0;
+        }
+        std::fill(output, output + maxFrames * 2U, 0.0F);
+        if (expectedPtsSamples == (std::numeric_limits<int64_t>::min)()) return 0;
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::size_t written = 0;
+        std::size_t copiedAudioFrames = 0;
+        int64_t cursor = expectedPtsSamples;
+        const uint64_t maxPts = static_cast<uint64_t>((std::numeric_limits<int64_t>::max)());
+
+        while (written < maxFrames && !blocks_.empty()) {
+            Block& block = blocks_.front();
+            const int64_t blockPts = block.ptsSamples + static_cast<int64_t>(block.offset);
+            const int64_t blockEnd = block.ptsSamples + static_cast<int64_t>(block.sampleCount);
+            const std::size_t available = block.sampleCount - block.offset;
+
+            if (blockEnd <= cursor) {
+                stats_.queuedSamples -= available;
+                stats_.queuedBytes -= available * 2U * sizeof(float);
+                stats_.samplesDiscarded += available;
+                blocks_.pop_front();
+                --stats_.blocks;
+                continue;
+            }
+
+            if (blockPts > cursor) {
+                const uint64_t gap = static_cast<uint64_t>(blockPts) -
+                                     static_cast<uint64_t>(cursor);
+                const std::size_t silenceFrames = static_cast<std::size_t>(
+                    (std::min)(gap, static_cast<uint64_t>(maxFrames - written)));
+                const uint64_t cursorRoom = maxPts - static_cast<uint64_t>(cursor);
+                if (static_cast<uint64_t>(silenceFrames) > cursorRoom) break;
+                written += silenceFrames;
+                cursor += static_cast<int64_t>(silenceFrames);
+                if (written == maxFrames) break;
+                continue;
+            }
+
+            if (blockPts < cursor) {
+                const uint64_t overlap = static_cast<uint64_t>(cursor) -
+                                         static_cast<uint64_t>(blockPts);
+                const std::size_t trim = static_cast<std::size_t>(
+                    (std::min)(overlap, static_cast<uint64_t>(available)));
+                block.offset += trim;
+                stats_.queuedSamples -= trim;
+                stats_.queuedBytes -= trim * 2U * sizeof(float);
+                stats_.samplesDiscarded += trim;
+                if (block.offset == block.sampleCount) {
+                    blocks_.pop_front();
+                    --stats_.blocks;
+                }
+                continue;
+            }
+
+            const std::size_t count = (std::min)(available, maxFrames - written);
+            const uint64_t cursorRoom = maxPts - static_cast<uint64_t>(cursor);
+            if (static_cast<uint64_t>(count) > cursorRoom) break;
+            for (std::size_t i = 0; i < count; ++i) {
+                output[(written + i) * 2U] = block.samples[block.offset + i];
+                output[(written + i) * 2U + 1U] =
+                    block.samples[block.sampleCount + block.offset + i];
+            }
+            block.offset += count;
+            written += count;
+            copiedAudioFrames += count;
+            cursor += static_cast<int64_t>(count);
+            stats_.queuedSamples -= count;
+            stats_.queuedBytes -= count * 2U * sizeof(float);
+            stats_.samplesRead += count;
+            if (block.offset == block.sampleCount) {
+                blocks_.pop_front();
+                --stats_.blocks;
+            }
+        }
+        return copiedAudioFrames;
     }
 
     Stats GetStats() const {
