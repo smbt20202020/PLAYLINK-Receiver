@@ -184,8 +184,8 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
     const auto fillRenderBuffer = [&](float* destination, std::size_t frames) {
         std::fill(destination, destination + frames * 2U, 0.0F);
         const std::size_t silentFrames = static_cast<std::size_t>(
-            (std::min)(silenceFramesRemaining, static_cast<uint64_t>(frames)));
-        silenceFramesRemaining -= silentFrames;
+            decode::ConsumeLeadingAudioSilenceFrames(
+                silenceFramesRemaining, static_cast<uint64_t>(frames)));
         const std::size_t audioFrames = frames - silentFrames;
         if (audioFrames == 0) return;
         int64_t firstPtsSamples = (std::numeric_limits<int64_t>::min)();
