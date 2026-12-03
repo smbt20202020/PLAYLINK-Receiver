@@ -80,6 +80,9 @@ private:
         int64_t nextDtsUs = 0;
         int64_t dtsUs = 0;
         int64_t discontinuityOffsetUs = 0;
+        int64_t ptsDiscontinuityOffsetUs = 0;
+        bool hasPtsDtsOffset = false;
+        int64_t lastPtsDtsOffsetUs = 0;
     };
     std::unordered_map<int, TimestampTrackState> timestampTrackStates_;
     bool hasLastTimestampUs_ = false;
