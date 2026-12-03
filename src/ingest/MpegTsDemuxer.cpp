@@ -209,7 +209,8 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
     }
 
     auto& state = timestampTrackStates_[packet->stream_index];
-    if (!state.initialized) {
+    const bool firstPacketForTrack = !state.initialized;
+    if (firstPacketForTrack) {
         int64_t initialDtsUs = 0;
         if (packet->pts != AV_NOPTS_VALUE) {
             initialDtsUs = av_rescale_q(packet->pts, timeBase, AV_TIME_BASE_Q);
@@ -232,42 +233,44 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
             return false;
         }
 
-        int64_t delta = 0;
-        if (!CheckedSubtractTimestamp(packetDtsUs, state.nextDtsUs, delta)) {
-            callbackError_ = "Packet DTS delta overflowed while checking for a discontinuity.";
-            return false;
-        }
-        const bool largeJump =
-            delta > 10LL * AV_TIME_BASE || delta < -10LL * AV_TIME_BASE;
-        const bool unexpectedBackwardJump =
-            state.dtsUs > (std::numeric_limits<int64_t>::min)() + AV_TIME_BASE / 10 &&
-            packetDtsUs < state.dtsUs - AV_TIME_BASE / 10;
-        if (largeJump || unexpectedBackwardJump) {
-            int64_t newOffset = 0;
-            if (!CheckedSubtractTimestamp(timestampDiscontinuityOffsetUs_, delta, newOffset)) {
-                callbackError_ = "Accumulated timestamp discontinuity offset overflowed.";
+        if (!firstPacketForTrack) {
+            int64_t delta = 0;
+            if (!CheckedSubtractTimestamp(packetDtsUs, state.nextDtsUs, delta)) {
+                callbackError_ = "Packet DTS delta overflowed while checking for a discontinuity.";
                 return false;
             }
-            const int64_t correctionTicks = av_rescale_q(delta, AV_TIME_BASE_Q, timeBase);
-            if (!IsValidRescaledTimestamp(correctionTicks)) {
-                callbackError_ = "Timestamp discontinuity correction could not be represented in the stream time base.";
-                return false;
-            }
-            int64_t corrected = 0;
-            if (!CheckedSubtractTimestamp(packet->dts, correctionTicks, corrected)) {
-                callbackError_ = "Discontinuity-corrected packet DTS overflowed.";
-                return false;
-            }
-            packet->dts = corrected;
-            if (packet->pts != AV_NOPTS_VALUE) {
-                if (!CheckedSubtractTimestamp(packet->pts, correctionTicks, corrected)) {
-                    callbackError_ = "Discontinuity-corrected packet PTS overflowed.";
+            const bool largeJump =
+                delta > 10LL * AV_TIME_BASE || delta < -10LL * AV_TIME_BASE;
+            const bool unexpectedBackwardJump =
+                state.dtsUs > (std::numeric_limits<int64_t>::min)() + AV_TIME_BASE / 10 &&
+                packetDtsUs < state.dtsUs - AV_TIME_BASE / 10;
+            if (largeJump || unexpectedBackwardJump) {
+                int64_t newOffset = 0;
+                if (!CheckedSubtractTimestamp(timestampDiscontinuityOffsetUs_, delta, newOffset)) {
+                    callbackError_ = "Accumulated timestamp discontinuity offset overflowed.";
                     return false;
                 }
-                packet->pts = corrected;
+                const int64_t correctionTicks = av_rescale_q(delta, AV_TIME_BASE_Q, timeBase);
+                if (!IsValidRescaledTimestamp(correctionTicks)) {
+                    callbackError_ = "Timestamp discontinuity correction could not be represented in the stream time base.";
+                    return false;
+                }
+                int64_t corrected = 0;
+                if (!CheckedSubtractTimestamp(packet->dts, correctionTicks, corrected)) {
+                    callbackError_ = "Discontinuity-corrected packet DTS overflowed.";
+                    return false;
+                }
+                packet->dts = corrected;
+                if (packet->pts != AV_NOPTS_VALUE) {
+                    if (!CheckedSubtractTimestamp(packet->pts, correctionTicks, corrected)) {
+                        callbackError_ = "Discontinuity-corrected packet PTS overflowed.";
+                        return false;
+                    }
+                    packet->pts = corrected;
+                }
+                timestampDiscontinuityOffsetUs_ = newOffset;
+                packetDtsUs = state.nextDtsUs;
             }
-            timestampDiscontinuityOffsetUs_ = newOffset;
-            packetDtsUs = state.nextDtsUs;
         }
         state.nextDtsUs = packetDtsUs;
         state.dtsUs = packetDtsUs;
@@ -290,7 +293,11 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
     }
 
     int64_t nextDts = 0;
-    if (stepUs > 0 && CheckedAddTimestamp(state.nextDtsUs, stepUs, nextDts)) {
+    if (stepUs > 0) {
+        if (!CheckedAddTimestamp(state.nextDtsUs, stepUs, nextDts)) {
+            callbackError_ = "Expected next DTS overflowed while advancing the stream clock.";
+            return false;
+        }
         state.nextDtsUs = nextDts;
     }
     return true;
