@@ -233,6 +233,8 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         qpcFrequency.QuadPart = 0;
     }
     decode::AudioClockRateEstimator audioClockRateEstimator;
+    uint64_t audioClockAnchorPosition = 0;
+    bool audioClockAnchorSet = false;
 
     std::vector<float> samples;
     try {
@@ -307,6 +309,19 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         return;
     }
 
+    // Capture the device-clock origin immediately before starting the
+    // prefilled stream. IAudioClock positions may be nonzero, so media PTS
+    // must be mapped relative to this position rather than absolute tick 0.
+    if (audioClock && audioClockFrequency != 0) {
+        UINT64 anchorPosition = 0;
+        UINT64 anchorQpc100ns = 0;
+        if (audioClock->GetPosition(&anchorPosition, &anchorQpc100ns) == S_OK &&
+            anchorQpc100ns != 0) {
+            audioClockAnchorPosition = anchorPosition;
+            audioClockAnchorSet = true;
+        }
+    }
+
     hr = audioClient->Start();
     if (FAILED(hr)) {
         PublishRuntimeError("Windows audio device failed to start playback (HRESULT " +
@@ -327,10 +342,18 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         if (clockResult != S_OK || devicePosition == 0 ||
             qpcPosition100ns == 0) return;
 
+        if (!audioClockAnchorSet) {
+            // Some endpoints do not provide a usable clock position until
+            // playback has started. In that case, establish the origin from
+            // the first valid running-clock sample.
+            audioClockAnchorPosition = devicePosition;
+            audioClockAnchorSet = true;
+        }
         audioClockRateEstimator.Observe(
             devicePosition, qpcPosition100ns, audioClockFrequency);
         decode::AudioClockSnapshot snapshot;
         snapshot.devicePosition = devicePosition;
+        snapshot.deviceAnchorPosition = audioClockAnchorPosition;
         snapshot.qpcPosition100ns = qpcPosition100ns;
         snapshot.deviceFrequency = audioClockFrequency;
         snapshot.effectiveFrequency =
