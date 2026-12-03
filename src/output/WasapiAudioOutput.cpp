@@ -161,10 +161,37 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMo
         return;
     }
 
+    std::vector<float> samples(static_cast<std::size_t>(bufferFrames) * 2U);
+    BYTE* initialDestination = nullptr;
+    if (FAILED(renderClient->GetBuffer(bufferFrames, &initialDestination)) ||
+        !initialDestination) {
+        PublishStartup(false, "Could not prime the Windows audio render buffer.");
+        cleanup();
+        return;
+    }
+    int64_t initialPtsSamples = (std::numeric_limits<int64_t>::min)();
+    const std::size_t initialCopiedFrames = queue.Read(
+        samples.data(), static_cast<std::size_t>(bufferFrames), initialPtsSamples);
+    (void)initialPtsSamples;
+    const std::size_t initialTotalSamples = static_cast<std::size_t>(bufferFrames) * 2U;
+    const std::size_t initialCopiedSamples = initialCopiedFrames * 2U;
+    if (initialCopiedSamples < initialTotalSamples) {
+        std::fill(samples.begin() + static_cast<std::ptrdiff_t>(initialCopiedSamples),
+                  samples.end(), 0.0F);
+    }
+    std::memcpy(initialDestination, samples.data(), samples.size() * sizeof(float));
+    if (FAILED(renderClient->ReleaseBuffer(bufferFrames, 0))) {
+        PublishStartup(false, "Could not submit the initial Windows audio buffer.");
+        cleanup();
+        return;
+    }
+
     active_.store(true);
     PublishStartup(true, {});
 
-    // Align the first audible sample with the receiver's common media clock.
+    // Prefill the WASAPI buffer before starting it at the receiver's common
+    // monotonic anchor, so the first audible sample is not delayed by one
+    // render-event period.
     const auto startDeadline = std::chrono::steady_clock::time_point(
         std::chrono::nanoseconds(startAtMonotonicNs));
     while (!stopRequested_.load() && std::chrono::steady_clock::now() < startDeadline) {
@@ -181,8 +208,6 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMo
         return;
     }
     clientStarted = true;
-
-    std::vector<float> samples(static_cast<std::size_t>(bufferFrames) * 2U);
     while (!stopRequested_.load()) {
         const DWORD waitResult = WaitForSingleObject(renderEvent, 100);
         if (stopRequested_.load()) break;
