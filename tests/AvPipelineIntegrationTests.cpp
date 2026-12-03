@@ -65,6 +65,66 @@ bool LoadFixture(std::vector<uint8_t>& bytes) {
     return true;
 }
 
+uint64_t DecodePesTimestamp(const uint8_t* bytes) {
+    return (static_cast<uint64_t>((bytes[0] >> 1) & 0x07) << 30) |
+           (static_cast<uint64_t>(bytes[1]) << 22) |
+           (static_cast<uint64_t>((bytes[2] >> 1) & 0x7f) << 15) |
+           (static_cast<uint64_t>(bytes[3]) << 7) |
+           static_cast<uint64_t>((bytes[4] >> 1) & 0x7f);
+}
+
+void EncodePesTimestamp(uint8_t* bytes, uint64_t timestamp, uint8_t prefix) {
+    constexpr uint64_t kTimestampMask = (1ULL << 33) - 1;
+    timestamp &= kTimestampMask;
+    bytes[0] = static_cast<uint8_t>((prefix << 4) |
+        (((timestamp >> 30) & 0x07) << 1) | 1);
+    bytes[1] = static_cast<uint8_t>(timestamp >> 22);
+    bytes[2] = static_cast<uint8_t>((((timestamp >> 15) & 0x7f) << 1) | 1);
+    bytes[3] = static_cast<uint8_t>(timestamp >> 7);
+    bytes[4] = static_cast<uint8_t>(((timestamp & 0x7f) << 1) | 1);
+}
+
+// Inject a genuine mid-stream PES timestamp jump while preserving TS packet
+// boundaries and continuity counters.
+bool InjectTimestampJump(std::vector<uint8_t>& bytes, std::size_t& changedPesPackets) {
+    constexpr std::size_t kTransportPacketSize = 188;
+    constexpr uint64_t kJump90kHz = 30ULL * 90000ULL;
+    changedPesPackets = 0;
+    if (bytes.size() < kTransportPacketSize * 4) return false;
+
+    const std::size_t splitOffset =
+        ((bytes.size() / 10) / kTransportPacketSize) * kTransportPacketSize;
+    for (std::size_t offset = splitOffset;
+         offset + kTransportPacketSize <= bytes.size();
+         offset += kTransportPacketSize) {
+        uint8_t* ts = bytes.data() + offset;
+        if (ts[0] != 0x47) return false;
+        const bool payloadStart = (ts[1] & 0x40) != 0;
+        const uint8_t adaptationControl = static_cast<uint8_t>((ts[3] >> 4) & 0x03);
+        if (!payloadStart || adaptationControl == 0 || adaptationControl == 2) continue;
+
+        std::size_t payloadOffset = 4;
+        if (adaptationControl == 3) payloadOffset += 1 + ts[4];
+        if (payloadOffset + 14 > kTransportPacketSize) continue;
+        uint8_t* pes = ts + payloadOffset;
+        if (pes[0] != 0x00 || pes[1] != 0x00 || pes[2] != 0x01) continue;
+
+        const uint8_t timestampFlags = static_cast<uint8_t>((pes[7] >> 6) & 0x03);
+        const std::size_t headerLength = pes[8];
+        if ((timestampFlags != 2 && timestampFlags != 3) ||
+            headerLength < (timestampFlags == 3 ? 10U : 5U) ||
+            payloadOffset + 9 + headerLength > kTransportPacketSize) continue;
+
+        const uint8_t ptsPrefix = timestampFlags == 3 ? 3 : 2;
+        EncodePesTimestamp(pes + 9, DecodePesTimestamp(pes + 9) + kJump90kHz, ptsPrefix);
+        if (timestampFlags == 3) {
+            EncodePesTimestamp(pes + 14, DecodePesTimestamp(pes + 14) + kJump90kHz, 1);
+        }
+        ++changedPesPackets;
+    }
+    return changedPesPackets >= 2;
+}
+
 bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
              const std::shared_ptr<FixtureSource>& source,
              int requiredVideoFrames, int requiredAudioFrames,
@@ -153,11 +213,14 @@ bool RunPass(playlink::pipeline::VideoIngestPipeline& pipeline,
                 pipeline.Close();
                 return false;
             }
-            if (lastVideoPts != (std::numeric_limits<int64_t>::min)() &&
-                video.ptsSamples <= lastVideoPts) {
-                std::cerr << "Decoded video PTS did not increase.\n";
-                pipeline.Close();
-                return false;
+            if (lastVideoPts != (std::numeric_limits<int64_t>::min)()) {
+                const int64_t videoDelta = video.ptsSamples - lastVideoPts;
+                if (videoDelta <= 0 || videoDelta > 12000) {
+                    std::cerr << "Decoded video PTS discontinuity: "
+                              << videoDelta << " samples between consecutive frames.\n";
+                    pipeline.Close();
+                    return false;
+                }
             }
             if (firstVideoPts == (std::numeric_limits<int64_t>::min)())
                 firstVideoPts = video.ptsSamples;
@@ -197,6 +260,19 @@ int main() {
     int64_t firstVideoPts = 0;
     int64_t firstAudioPts = 0;
     if (!RunPass(pipeline, source, 4, 8, firstVideoPts, firstAudioPts)) return 2;
+
+    // Shift all PES timestamps after the first tenth of the stream by
+    // 30 seconds, then verify the real demux/decode path remains continuous.
+    std::vector<uint8_t> unmodifiedFixture = source->bytes;
+    std::vector<uint8_t> discontinuousFixture = unmodifiedFixture;
+    std::size_t changedPesPackets = 0;
+    if (!InjectTimestampJump(discontinuousFixture, changedPesPackets)) {
+        std::cerr << "Could not inject a timestamp jump into the MPEG-TS fixture.\n";
+        return 7;
+    }
+    source->bytes = std::move(discontinuousFixture);
+    if (!RunPass(pipeline, source, 20, 80, firstVideoPts, firstAudioPts)) return 8;
+    source->bytes = std::move(unmodifiedFixture);
 
     // Feed timestamps produced by the real MPEG-TS demuxer and FFmpeg
     // decoders into the same A/V presentation clock used by the receiver.
