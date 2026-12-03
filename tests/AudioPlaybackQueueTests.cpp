@@ -162,6 +162,39 @@ int main() {
     assert(aligned[0] == 80.0F && aligned[2] == 81.0F);
     assert(recoveryQueue.GetStats().rejectedBlocks == 1);
 
+    // PTS gaps spanning almost the full signed range must not overflow
+    // the unsigned gap arithmetic or consume a future block prematurely.
+    AudioPlaybackQueue extremeGapQueue;
+    const int64_t minPts = (std::numeric_limits<int64_t>::min)();
+    const int64_t maxPts = (std::numeric_limits<int64_t>::max)();
+    assert(extremeGapQueue.Push(MakeFrame(2, maxPts - 2, 90.0F)));
+    std::array<float, 8> extremeOutput{};
+    assert(extremeGapQueue.ReadAligned(
+        extremeOutput.data(), 4, minPts + 1) == 0);
+    for (float sample : extremeOutput) assert(sample == 0.0F);
+    assert(extremeGapQueue.GetStats().queuedSamples == 2);
+    assert(extremeGapQueue.ReadAligned(
+        extremeOutput.data(), 4, maxPts - 4) == 2);
+    assert(extremeOutput[0] == 0.0F && extremeOutput[2] == 0.0F);
+    assert(extremeOutput[4] == 90.0F && extremeOutput[6] == 91.0F);
+    assert(extremeGapQueue.GetStats().queuedSamples == 0);
+
+    // Negative timestamps close to INT64_MIN remain readable, and a final
+    // block ending exactly at INT64_MAX is trimmed without signed overflow.
+    AudioPlaybackQueue negativeBoundaryQueue;
+    assert(negativeBoundaryQueue.Push(MakeFrame(2, minPts + 1, 100.0F)));
+    assert(negativeBoundaryQueue.ReadAligned(
+        extremeOutput.data(), 2, minPts + 1) == 2);
+    assert(extremeOutput[0] == 100.0F && extremeOutput[2] == -100.0F);
+
+    AudioPlaybackQueue positiveBoundaryQueue;
+    assert(positiveBoundaryQueue.Push(MakeFrame(3, maxPts - 3, 110.0F)));
+    assert(positiveBoundaryQueue.ReadAligned(
+        extremeOutput.data(), 3, maxPts - 2) == 2);
+    assert(extremeOutput[0] == 111.0F && extremeOutput[2] == -111.0F);
+    assert(extremeOutput[4] == 112.0F && extremeOutput[5] == -112.0F);
+    assert(positiveBoundaryQueue.GetStats().samplesDiscarded == 1);
+
     AudioPlaybackQueue zeroCapacity({0, 0});
     assert(!zeroCapacity.Push(MakeFrame(1, 0, 1.0F)));
     return 0;
