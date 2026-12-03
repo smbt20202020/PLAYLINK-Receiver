@@ -87,9 +87,11 @@ void EncodePesTimestamp(uint8_t* bytes, uint64_t timestamp, uint8_t prefix) {
 // Inject a genuine mid-stream PES timestamp jump while preserving TS packet
 // boundaries and continuity counters.
 bool InjectTimestampJump(std::vector<uint8_t>& bytes, int64_t jump90kHz,
-                         std::size_t& changedPesPackets) {
+                         std::size_t& changedPesPackets,
+                         std::array<std::size_t, 8192>& changedPidCounts) {
     constexpr std::size_t kTransportPacketSize = 188;
     changedPesPackets = 0;
+    changedPidCounts.fill(0);
     if (bytes.size() < kTransportPacketSize * 4) return false;
 
     const std::size_t splitOffset =
@@ -120,6 +122,9 @@ bool InjectTimestampJump(std::vector<uint8_t>& bytes, int64_t jump90kHz,
         if (timestampFlags == 3) {
             EncodePesTimestamp(pes + 14, DecodePesTimestamp(pes + 14) + static_cast<uint64_t>(jump90kHz), 1);
         }
+        const std::size_t pid =
+            (static_cast<std::size_t>(ts[1] & 0x1f) << 8) | ts[2];
+        ++changedPidCounts[pid];
         ++changedPesPackets;
     }
     return changedPesPackets >= 2;
@@ -267,12 +272,20 @@ int main() {
     for (const int64_t jump90kHz : { 30LL * 90000LL, -30000LL }) {
         std::vector<uint8_t> discontinuousFixture = unmodifiedFixture;
         std::size_t changedPesPackets = 0;
-        if (!InjectTimestampJump(discontinuousFixture, jump90kHz, changedPesPackets)) {
+        std::array<std::size_t, 8192> changedPidCounts{};
+        if (!InjectTimestampJump(discontinuousFixture, jump90kHz, changedPesPackets,
+                                 changedPidCounts)) {
             std::cerr << "Could not inject a timestamp jump into the MPEG-TS fixture.\n";
             return 7;
         }
         source->bytes = std::move(discontinuousFixture);
-        std::cerr << "Testing injected timestamp jump of " << jump90kHz << " ticks.\\n";
+        std::cerr << "Testing injected timestamp jump of " << jump90kHz
+                  << " ticks across " << changedPesPackets << " PES packets; PIDs:";
+        for (std::size_t pid = 0; pid < changedPidCounts.size(); ++pid) {
+            if (changedPidCounts[pid] != 0)
+                std::cerr << " " << pid << "=" << changedPidCounts[pid];
+        }
+        std::cerr << "\\n";
         if (!RunPass(pipeline, source, 20, 80, firstVideoPts, firstAudioPts)) return 8;
     }
     source->bytes = std::move(unmodifiedFixture);
