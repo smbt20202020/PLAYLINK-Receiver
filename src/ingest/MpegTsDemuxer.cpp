@@ -661,6 +661,8 @@ void MpegTsDemuxer::Close() {
     }
     timestampTrackStates_.clear();
     timestampDiscontinuityOffsetUs_ = 0;
+    hasLastTimestampUs_ = false;
+    lastTimestampUs_ = 0;
 #endif
     reader_ = {};
     cancelCallback_ = {};
