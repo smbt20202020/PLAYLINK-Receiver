@@ -244,7 +244,20 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
         if (lastErr == SRT_EASYNCRCV || lastErr == SRT_ETIMEOUT) {
             return 0;
         }
-        outError = std::string("SRT receive error: ") + srt_getlasterror_str();
+        // Preserve the native receive failure before HandleConnectionLost()
+        // closes the socket and potentially overwrites libsrt's thread-local error.
+        int systemError = 0;
+        const int srtErrorCode = srt_getlasterror(&systemError);
+        const char* rawErrorText = srt_getlasterror_str();
+        const std::string errorText =
+            rawErrorText != nullptr && rawErrorText[0] != '\\0'
+                ? rawErrorText
+                : "libsrt did not provide an error description";
+        const int socketState = static_cast<int>(srt_getsockstate(socketHandle_));
+        outError = "SRT receive error: " + errorText +
+                   " (libsrt error=" + std::to_string(srtErrorCode) +
+                   ", system error=" + std::to_string(systemError) +
+                   ", socket state=" + std::to_string(socketState) + ").";
         const std::string reason = outError;
         HandleConnectionLost(channelId, reason, outError);
         return -1;
