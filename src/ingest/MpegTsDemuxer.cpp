@@ -322,8 +322,12 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
                 trackState.dtsUs = shiftedDts;
             }
             av_log(formatContext_, AV_LOG_WARNING,
-                   "PLAYLINK corrected timestamp jump on stream %d: delta=%lld us, shared offset=%lld us\\n",
-                   packet->stream_index, static_cast<long long>(delta),
+                   "PLAYLINK corrected timestamp jump on stream %d (PID %d): delta=%lld us, packet DTS=%lld, expected DTS=%lld, last shared DTS=%lld, first=%d, shared offset=%lld us\n",
+                   packet->stream_index, stream->id, static_cast<long long>(delta),
+                   static_cast<long long>(packet->dts),
+                   static_cast<long long>(state.nextDtsUs),
+                   static_cast<long long>(lastTimestampUs_),
+                   firstPacketForTrack ? 1 : 0,
                    static_cast<long long>(newOffset));
             timestampDiscontinuityOffsetUs_ = newOffset;
             packetDtsUs = state.nextDtsUs;
