@@ -8,6 +8,9 @@ namespace playlink::decode {
 
 struct AudioClockSnapshot {
     uint64_t devicePosition = 0;
+    // Device-clock position corresponding to mediaAnchorSamples.
+    // IAudioClock positions are not guaranteed to start at zero.
+    uint64_t deviceAnchorPosition = 0;
     uint64_t qpcPosition100ns = 0;
     uint64_t deviceFrequency = 0;
     double effectiveFrequency = 0.0;
@@ -121,8 +124,9 @@ inline bool TryMapAudioClockDeadline(const AudioClockSnapshot& snapshot,
         static_cast<long double>(ptsSamples) -
         static_cast<long double>(snapshot.mediaAnchorSamples);
     const long double targetDevicePosition =
+        static_cast<long double>(snapshot.deviceAnchorPosition) +
         mediaDelta * static_cast<long double>(snapshot.deviceFrequency) /
-        kSamplesPerSecond;
+            kSamplesPerSecond;
     const long double devicePositionDelta =
         targetDevicePosition - static_cast<long double>(snapshot.devicePosition);
     const long double targetQpc100ns =
