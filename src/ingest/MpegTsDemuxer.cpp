@@ -325,13 +325,20 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
         state.dtsUs = state.nextDtsUs;
     }
 
-    if (packet->pts != AV_NOPTS_VALUE && packet->dts != AV_NOPTS_VALUE) {
+    if (packet->pts != AV_NOPTS_VALUE &&
+        (packet->dts != AV_NOPTS_VALUE || state.initialized)) {
         const int64_t ptsUs = av_rescale_q_rnd(
             packet->pts, timeBase, AV_TIME_BASE_Q,
             static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX));
-        const int64_t dtsUs = av_rescale_q_rnd(
-            packet->dts, timeBase, AV_TIME_BASE_Q,
-            static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX));
+        // libavformat may discard DTS on the first packet after a backward
+        // transport discontinuity. In that case use the demux track's already
+        // maintained next-DTS estimate solely to detect a PTS/DTS composition
+        // jump; never replace the missing packet DTS with this estimate.
+        const int64_t dtsUs = packet->dts != AV_NOPTS_VALUE
+            ? av_rescale_q_rnd(
+                packet->dts, timeBase, AV_TIME_BASE_Q,
+                static_cast<AVRounding>(AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX))
+            : state.dtsUs;
         int64_t compositionOffsetUs = 0;
         if (!IsValidRescaledTimestamp(ptsUs) || !IsValidRescaledTimestamp(dtsUs) ||
             !CheckedSubtractTimestamp(ptsUs, dtsUs, compositionOffsetUs)) {
@@ -371,8 +378,12 @@ bool MpegTsDemuxer::CorrectPacketTimestamps(AVPacket* packet) {
                        static_cast<long long>(newPtsOffsetUs));
             }
         }
-        state.lastPtsDtsOffsetUs = compositionOffsetUs;
-        state.hasPtsDtsOffset = true;
+        // Keep the baseline anchored to genuine DTS-bearing packets. The
+        // estimate is a one-packet diagnostic reference, not a new baseline.
+        if (packet->dts != AV_NOPTS_VALUE) {
+            state.lastPtsDtsOffsetUs = compositionOffsetUs;
+            state.hasPtsDtsOffset = true;
+        }
     }
 
     int64_t stepUs = 0;
