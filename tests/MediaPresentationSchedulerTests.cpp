@@ -11,11 +11,14 @@ int main() {
     MediaPresentationScheduler scheduler(true, true, 250000000);
     MediaSchedulePlan plan; int64_t deadline = 0;
     CHECK(scheduler.IsValid() && !scheduler.IsStarted());
+    CHECK(!scheduler.HasAllExpectedTimestamps());
     CHECK(!scheduler.Observe(ScheduledMediaKind::Video, noPts));
     CHECK(!scheduler.TryStart(1000000000, plan));
     CHECK(scheduler.Observe(ScheduledMediaKind::Video, 48000));
+    CHECK(!scheduler.HasAllExpectedTimestamps());
     CHECK(!scheduler.TryStart(1000000000, plan));
     CHECK(scheduler.Observe(ScheduledMediaKind::Audio, 24000));
+    CHECK(scheduler.HasAllExpectedTimestamps());
     CHECK(scheduler.TryStart(1000000000, plan));
     CHECK(scheduler.IsStarted());
     CHECK(plan.mediaAnchorSamples == 24000 && plan.monotonicAnchorNs == 1250000000);
@@ -29,7 +32,8 @@ int main() {
     CHECK(!scheduler.DeadlineFor(noPts, deadline));
     CHECK(scheduler.DeadlineFor(0, deadline) && deadline == 750000000);
     scheduler.Reset();
-    CHECK(!scheduler.IsStarted() && !scheduler.DeadlineFor(48000, deadline));
+    CHECK(!scheduler.IsStarted() && !scheduler.HasAllExpectedTimestamps());
+    CHECK(!scheduler.DeadlineFor(48000, deadline));
     CHECK(!scheduler.TryStart(3000000000, plan));
     CHECK(scheduler.Observe(ScheduledMediaKind::Video, -48000));
     CHECK(scheduler.Observe(ScheduledMediaKind::Audio, -24000));
