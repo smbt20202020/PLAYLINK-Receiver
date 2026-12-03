@@ -385,14 +385,26 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     if (audioOutputActive && !audioOutput.IsActive()) {
                         audioOutputActive = false;
                         audioQueue.Clear();
-                        report("Windows audio device stopped; video reception will continue.");
+                        std::string audioError;
+                        if (audioOutput.GetLastError(audioError)) {
+                            report("Windows audio output stopped: " + audioError +
+                                   " Video reception will continue.");
+                        } else {
+                            report("Windows audio device stopped; video reception will continue.");
+                        }
                     }
                     continue;
                 }
                 if (audioOutputActive && !audioOutput.IsActive()) {
                     audioOutputActive = false;
                     audioQueue.Clear();
-                    report("Windows audio device stopped; video reception will continue.");
+                    std::string audioError;
+                        if (audioOutput.GetLastError(audioError)) {
+                            report("Windows audio output stopped: " + audioError +
+                                   " Video reception will continue.");
+                        } else {
+                            report("Windows audio device stopped; video reception will continue.");
+                        }
                 }
                 if (waitForVideoDeadline(frame.ptsSamples)) presentVideoFrame(frame);
                 continue;
