@@ -8,6 +8,8 @@
 #include <ksmedia.h>
 
 #include <algorithm>
+#include <chrono>
+#include <functional>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -30,7 +32,7 @@ WasapiAudioOutput::~WasapiAudioOutput() {
     Stop();
 }
 
-bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, std::string& outError) {
+bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, int64_t startAtMonotonicNs, std::string& outError) {
     outError.clear();
     Stop();
     {
@@ -42,7 +44,7 @@ bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, std::string& ou
     stopRequested_.store(false);
     active_.store(false);
     try {
-        thread_ = std::thread(&WasapiAudioOutput::Run, this, std::ref(queue));
+        thread_ = std::thread(&WasapiAudioOutput::Run, this, std::ref(queue), startAtMonotonicNs);
     } catch (...) {
         outError = "Could not create the Windows audio render thread.";
         return false;
@@ -76,7 +78,7 @@ void WasapiAudioOutput::PublishStartup(bool success, const std::string& error) {
     startupCondition_.notify_all();
 }
 
-void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue) noexcept {
+void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMonotonicNs) noexcept {
     HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(comResult)) {
         PublishStartup(false, "Could not initialize COM for Windows audio output.");
@@ -159,15 +161,26 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue) noexcept {
         return;
     }
 
+    active_.store(true);
+    PublishStartup(true, {});
+
+    // Align the first audible sample with the receiver's common media clock.
+    const auto startDeadline = std::chrono::steady_clock::time_point(
+        std::chrono::nanoseconds(startAtMonotonicNs));
+    while (!stopRequested_.load() && std::chrono::steady_clock::now() < startDeadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (stopRequested_.load()) {
+        cleanup();
+        return;
+    }
+
     hr = audioClient->Start();
     if (FAILED(hr)) {
-        PublishStartup(false, "Windows audio playback could not be started.");
         cleanup();
         return;
     }
     clientStarted = true;
-    active_.store(true);
-    PublishStartup(true, {});
 
     std::vector<float> samples(static_cast<std::size_t>(bufferFrames) * 2U);
     while (!stopRequested_.load()) {
@@ -216,7 +229,7 @@ WasapiAudioOutput::~WasapiAudioOutput() {
     Stop();
 }
 
-bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue&, std::string& outError) {
+bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue&, int64_t, std::string& outError) {
     outError = "WASAPI audio output is only available on Windows.";
     return false;
 }
@@ -229,7 +242,7 @@ void WasapiAudioOutput::Stop() {
 
 void WasapiAudioOutput::PublishStartup(bool, const std::string&) {}
 
-void WasapiAudioOutput::Run(decode::AudioPlaybackQueue&) noexcept {}
+void WasapiAudioOutput::Run(decode::AudioPlaybackQueue&, int64_t) noexcept {}
 
 } // namespace playlink::output
 

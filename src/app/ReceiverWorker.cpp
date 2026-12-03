@@ -355,7 +355,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                         }
                         std::string audioError;
                         if (audioQueue.GetStats().queuedSamples > 0 &&
-                            audioOutput.Start(audioQueue, audioError)) {
+                            audioOutput.Start(audioQueue, plan.monotonicAnchorNs, audioError)) {
                             audioOutputActive = true;
                             report("Windows audio playback active (WASAPI, 48 kHz stereo).");
                         } else {
