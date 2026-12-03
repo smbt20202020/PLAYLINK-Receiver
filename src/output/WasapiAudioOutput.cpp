@@ -32,7 +32,7 @@ WasapiAudioOutput::~WasapiAudioOutput() {
     Stop();
 }
 
-bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, int64_t startAtMonotonicNs, std::string& outError) {
+bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, int64_t mediaAnchorSamples, int64_t startAtMonotonicNs, std::string& outError) {
     outError.clear();
     Stop();
     {
@@ -44,7 +44,7 @@ bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, int64_t startAt
     stopRequested_.store(false);
     active_.store(false);
     try {
-        thread_ = std::thread(&WasapiAudioOutput::Run, this, std::ref(queue), startAtMonotonicNs);
+        thread_ = std::thread(&WasapiAudioOutput::Run, this, std::ref(queue), mediaAnchorSamples, startAtMonotonicNs);
     } catch (...) {
         outError = "Could not create the Windows audio render thread.";
         return false;
@@ -78,7 +78,7 @@ void WasapiAudioOutput::PublishStartup(bool success, const std::string& error) {
     startupCondition_.notify_all();
 }
 
-void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMonotonicNs) noexcept {
+void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnchorSamples, int64_t startAtMonotonicNs) noexcept {
     HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(comResult)) {
         PublishStartup(false, "Could not initialize COM for Windows audio output.");
@@ -170,6 +170,33 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMo
         return;
     }
 
+    int64_t firstQueuedAudioPts = (std::numeric_limits<int64_t>::min)();
+    if (!queue.PeekNextPtsSamples(firstQueuedAudioPts) ||
+        firstQueuedAudioPts < mediaAnchorSamples) {
+        PublishStartup(false, "The initial audio timestamp is unavailable or precedes the shared presentation anchor.");
+        cleanup();
+        return;
+    }
+    uint64_t silenceFramesRemaining = static_cast<uint64_t>(
+        firstQueuedAudioPts - mediaAnchorSamples);
+
+    const auto fillRenderBuffer = [&](float* destination, std::size_t frames) {
+        std::fill(destination, destination + frames * 2U, 0.0F);
+        const std::size_t silentFrames = static_cast<std::size_t>(
+            (std::min)(silenceFramesRemaining, static_cast<uint64_t>(frames)));
+        silenceFramesRemaining -= silentFrames;
+        const std::size_t audioFrames = frames - silentFrames;
+        if (audioFrames == 0) return;
+        int64_t firstPtsSamples = (std::numeric_limits<int64_t>::min)();
+        const std::size_t copiedFrames = queue.Read(
+            destination + silentFrames * 2U, audioFrames, firstPtsSamples);
+        (void)firstPtsSamples;
+        if (copiedFrames < audioFrames) {
+            std::fill(destination + (silentFrames + copiedFrames) * 2U,
+                      destination + frames * 2U, 0.0F);
+        }
+    };
+
     BYTE* initialDestination = nullptr;
     if (FAILED(renderClient->GetBuffer(bufferFrames, &initialDestination)) ||
         !initialDestination) {
@@ -177,16 +204,7 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMo
         cleanup();
         return;
     }
-    int64_t initialPtsSamples = (std::numeric_limits<int64_t>::min)();
-    const std::size_t initialCopiedFrames = queue.Read(
-        samples.data(), static_cast<std::size_t>(bufferFrames), initialPtsSamples);
-    (void)initialPtsSamples;
-    const std::size_t initialTotalSamples = static_cast<std::size_t>(bufferFrames) * 2U;
-    const std::size_t initialCopiedSamples = initialCopiedFrames * 2U;
-    if (initialCopiedSamples < initialTotalSamples) {
-        std::fill(samples.begin() + static_cast<std::ptrdiff_t>(initialCopiedSamples),
-                  samples.end(), 0.0F);
-    }
+    fillRenderBuffer(samples.data(), static_cast<std::size_t>(bufferFrames));
     std::memcpy(initialDestination, samples.data(), samples.size() * sizeof(float));
     if (FAILED(renderClient->ReleaseBuffer(bufferFrames, 0))) {
         PublishStartup(false, "Could not submit the initial Windows audio buffer.");
@@ -237,16 +255,8 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMo
             break;
         }
 
-        int64_t firstPtsSamples = (std::numeric_limits<int64_t>::min)();
-        const std::size_t copiedFrames = queue.Read(
-            samples.data(), static_cast<std::size_t>(availableFrames), firstPtsSamples);
-        (void)firstPtsSamples; // The common presentation clock is established by the receiver.
         const std::size_t totalSamples = static_cast<std::size_t>(availableFrames) * 2U;
-        const std::size_t copiedSamples = copiedFrames * 2U;
-        if (copiedSamples < totalSamples) {
-            std::fill(samples.begin() + static_cast<std::ptrdiff_t>(copiedSamples),
-                      samples.begin() + static_cast<std::ptrdiff_t>(totalSamples), 0.0F);
-        }
+        fillRenderBuffer(samples.data(), static_cast<std::size_t>(availableFrames));
         std::memcpy(destination, samples.data(), totalSamples * sizeof(float));
         if (FAILED(renderClient->ReleaseBuffer(availableFrames, 0))) break;
     }
@@ -264,7 +274,7 @@ WasapiAudioOutput::~WasapiAudioOutput() {
     Stop();
 }
 
-bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue&, int64_t, std::string& outError) {
+bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue&, int64_t, int64_t, std::string& outError) {
     outError = "WASAPI audio output is only available on Windows.";
     return false;
 }
@@ -277,7 +287,7 @@ void WasapiAudioOutput::Stop() {
 
 void WasapiAudioOutput::PublishStartup(bool, const std::string&) {}
 
-void WasapiAudioOutput::Run(decode::AudioPlaybackQueue&, int64_t) noexcept {}
+void WasapiAudioOutput::Run(decode::AudioPlaybackQueue&, int64_t, int64_t) noexcept {}
 
 } // namespace playlink::output
 
