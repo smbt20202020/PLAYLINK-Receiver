@@ -20,12 +20,12 @@ public:
     WasapiAudioOutput(const WasapiAudioOutput&) = delete;
     WasapiAudioOutput& operator=(const WasapiAudioOutput&) = delete;
 
-    bool Start(decode::AudioPlaybackQueue& queue, int64_t startAtMonotonicNs, std::string& outError);
+    bool Start(decode::AudioPlaybackQueue& queue, int64_t mediaAnchorSamples, int64_t startAtMonotonicNs, std::string& outError);
     void Stop();
     bool IsActive() const noexcept { return active_.load(); }
 
 private:
-    void Run(decode::AudioPlaybackQueue& queue, int64_t startAtMonotonicNs) noexcept;
+    void Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnchorSamples, int64_t startAtMonotonicNs) noexcept;
     void PublishStartup(bool success, const std::string& error);
 
     std::atomic<bool> stopRequested_{false};
