@@ -646,6 +646,8 @@ void MpegTsDemuxer::Close() {
         av_freep(&ioContext_->buffer);
         avio_context_free(&ioContext_);
     }
+    timestampTrackStates_.clear();
+    timestampDiscontinuityOffsetUs_ = 0;
 #endif
     reader_ = {};
     cancelCallback_ = {};
@@ -654,8 +656,6 @@ void MpegTsDemuxer::Close() {
     audioStreamIndex_ = -1;
     pendingVideoPackets_.clear();
     pendingAudioPackets_.clear();
-    timestampTrackStates_.clear();
-    timestampDiscontinuityOffsetUs_ = 0;
     codecConfigDelivered_ = false;
     audioCodecConfigDelivered_ = false;
     opened_ = false;
