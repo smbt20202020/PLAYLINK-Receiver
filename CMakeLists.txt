@@ -51,6 +51,8 @@ set(OUTPUT_SOURCES
     src/output/OutputDevice.hpp
     src/output/OutputDevices.hpp
     src/output/OutputDevices.cpp
+    src/output/WasapiAudioOutput.hpp
+    src/output/WasapiAudioOutput.cpp
 )
 
 if(WIN32)
@@ -249,7 +251,7 @@ endif()
 
 if(WIN32)
     target_compile_definitions(PlaylinkReceiver PRIVATE PLAYLINK_PLATFORM_WINDOWS)
-    target_link_libraries(PlaylinkReceiver PRIVATE Crypt32)
+    target_link_libraries(PlaylinkReceiver PRIVATE Crypt32 ole32 uuid)
     if(ENABLE_SRT AND PLAYLINK_ACTIVE_SRT)
         target_link_libraries(PlaylinkReceiver PRIVATE ws2_32)
     endif()

@@ -1,0 +1,40 @@
+#pragma once
+
+#include "decode/AudioPlaybackQueue.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace playlink::output {
+
+// Windows shared-mode audio renderer. The render thread owns all WASAPI/COM
+// interfaces; callers only feed the thread-safe decoded PCM queue.
+class WasapiAudioOutput {
+public:
+    WasapiAudioOutput() = default;
+    ~WasapiAudioOutput();
+    WasapiAudioOutput(const WasapiAudioOutput&) = delete;
+    WasapiAudioOutput& operator=(const WasapiAudioOutput&) = delete;
+
+    bool Start(decode::AudioPlaybackQueue& queue, std::string& outError);
+    void Stop();
+    bool IsActive() const noexcept { return active_.load(); }
+
+private:
+    void Run(decode::AudioPlaybackQueue& queue) noexcept;
+    void PublishStartup(bool success, const std::string& error);
+
+    std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> active_{false};
+    std::thread thread_;
+    std::mutex startupMutex_;
+    std::condition_variable startupCondition_;
+    bool startupComplete_ = false;
+    bool startupSucceeded_ = false;
+    std::string startupError_;
+};
+
+} // namespace playlink::output

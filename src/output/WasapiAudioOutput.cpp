@@ -1,0 +1,236 @@
+#include "output/WasapiAudioOutput.hpp"
+
+#ifdef _WIN32
+
+#include <windows.h>
+#include <audioclient.h>
+#include <mmdeviceapi.h>
+#include <ksmedia.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+namespace playlink::output {
+namespace {
+
+template <typename T>
+void SafeRelease(T*& value) noexcept {
+    if (value) {
+        value->Release();
+        value = nullptr;
+    }
+}
+
+} // namespace
+
+WasapiAudioOutput::~WasapiAudioOutput() {
+    Stop();
+}
+
+bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, std::string& outError) {
+    outError.clear();
+    Stop();
+    {
+        std::lock_guard<std::mutex> lock(startupMutex_);
+        startupComplete_ = false;
+        startupSucceeded_ = false;
+        startupError_.clear();
+    }
+    stopRequested_.store(false);
+    active_.store(false);
+    try {
+        thread_ = std::thread(&WasapiAudioOutput::Run, this, std::ref(queue));
+    } catch (...) {
+        outError = "Could not create the Windows audio render thread.";
+        return false;
+    }
+
+    std::unique_lock<std::mutex> lock(startupMutex_);
+    startupCondition_.wait(lock, [this]() { return startupComplete_; });
+    const bool succeeded = startupSucceeded_;
+    outError = startupError_;
+    lock.unlock();
+    if (!succeeded) {
+        if (thread_.joinable()) thread_.join();
+        return false;
+    }
+    return true;
+}
+
+void WasapiAudioOutput::Stop() {
+    stopRequested_.store(true);
+    if (thread_.joinable()) thread_.join();
+    active_.store(false);
+}
+
+void WasapiAudioOutput::PublishStartup(bool success, const std::string& error) {
+    {
+        std::lock_guard<std::mutex> lock(startupMutex_);
+        startupSucceeded_ = success;
+        startupError_ = error;
+        startupComplete_ = true;
+    }
+    startupCondition_.notify_all();
+}
+
+void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue) noexcept {
+    HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(comResult)) {
+        PublishStartup(false, "Could not initialize COM for Windows audio output.");
+        return;
+    }
+
+    IMMDeviceEnumerator* enumerator = nullptr;
+    IMMDevice* device = nullptr;
+    IAudioClient* audioClient = nullptr;
+    IAudioRenderClient* renderClient = nullptr;
+    HANDLE renderEvent = nullptr;
+    bool clientStarted = false;
+
+    const auto cleanup = [&]() noexcept {
+        if (clientStarted && audioClient) audioClient->Stop();
+        SafeRelease(renderClient);
+        SafeRelease(audioClient);
+        SafeRelease(device);
+        SafeRelease(enumerator);
+        if (renderEvent) {
+            CloseHandle(renderEvent);
+            renderEvent = nullptr;
+        }
+        active_.store(false);
+        CoUninitialize();
+    };
+
+    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                  IID_PPV_ARGS(&enumerator));
+    if (SUCCEEDED(hr)) {
+        hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    }
+    if (SUCCEEDED(hr)) {
+        hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                              reinterpret_cast<void**>(&audioClient));
+    }
+    if (FAILED(hr) || !audioClient) {
+        PublishStartup(false, "No usable default Windows playback device was found.");
+        cleanup();
+        return;
+    }
+
+    WAVEFORMATEXTENSIBLE format{};
+    format.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    format.Format.nChannels = 2;
+    format.Format.nSamplesPerSec = 48000;
+    format.Format.wBitsPerSample = 32;
+    format.Format.nBlockAlign = 8;
+    format.Format.nAvgBytesPerSec = 48000 * 8;
+    format.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    format.Samples.wValidBitsPerSample = 32;
+    format.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+    format.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+
+    constexpr REFERENCE_TIME kBufferDuration = 1000000; // 100 ms
+    const DWORD streamFlags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+                              AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                              AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    hr = audioClient->Initialize(AUDCLNT_SHAREMODE_SHARED, streamFlags,
+                                 kBufferDuration, 0, &format.Format, nullptr);
+    if (FAILED(hr)) {
+        PublishStartup(false, "Windows audio device could not accept 48 kHz stereo float audio.");
+        cleanup();
+        return;
+    }
+
+    renderEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!renderEvent || FAILED(audioClient->SetEventHandle(renderEvent))) {
+        PublishStartup(false, "Could not create the Windows audio render event.");
+        cleanup();
+        return;
+    }
+
+    UINT32 bufferFrames = 0;
+    hr = audioClient->GetBufferSize(&bufferFrames);
+    if (FAILED(hr) || bufferFrames == 0 ||
+        FAILED(audioClient->GetService(IID_PPV_ARGS(&renderClient)))) {
+        PublishStartup(false, "Could not initialize the Windows audio render buffer.");
+        cleanup();
+        return;
+    }
+
+    hr = audioClient->Start();
+    if (FAILED(hr)) {
+        PublishStartup(false, "Windows audio playback could not be started.");
+        cleanup();
+        return;
+    }
+    clientStarted = true;
+    active_.store(true);
+    PublishStartup(true, {});
+
+    std::vector<float> samples(static_cast<std::size_t>(bufferFrames) * 2U);
+    while (!stopRequested_.load()) {
+        const DWORD waitResult = WaitForSingleObject(renderEvent, 100);
+        if (stopRequested_.load()) break;
+        if (waitResult == WAIT_TIMEOUT) continue;
+        if (waitResult != WAIT_OBJECT_0) break;
+
+        UINT32 paddingFrames = 0;
+        if (FAILED(audioClient->GetCurrentPadding(&paddingFrames)) ||
+            paddingFrames > bufferFrames) {
+            break;
+        }
+        const UINT32 availableFrames = bufferFrames - paddingFrames;
+        if (availableFrames == 0) continue;
+
+        BYTE* destination = nullptr;
+        if (FAILED(renderClient->GetBuffer(availableFrames, &destination)) || !destination) {
+            break;
+        }
+
+        int64_t firstPtsSamples = (std::numeric_limits<int64_t>::min)();
+        const std::size_t copiedFrames = queue.Read(
+            samples.data(), static_cast<std::size_t>(availableFrames), firstPtsSamples);
+        (void)firstPtsSamples; // The common presentation clock is established by the receiver.
+        const std::size_t totalSamples = static_cast<std::size_t>(availableFrames) * 2U;
+        const std::size_t copiedSamples = copiedFrames * 2U;
+        if (copiedSamples < totalSamples) {
+            std::fill(samples.begin() + static_cast<std::ptrdiff_t>(copiedSamples),
+                      samples.begin() + static_cast<std::ptrdiff_t>(totalSamples), 0.0F);
+        }
+        std::memcpy(destination, samples.data(), totalSamples * sizeof(float));
+        if (FAILED(renderClient->ReleaseBuffer(availableFrames, 0))) break;
+    }
+
+    cleanup();
+}
+
+} // namespace playlink::output
+
+#else
+
+namespace playlink::output {
+
+WasapiAudioOutput::~WasapiAudioOutput() {
+    Stop();
+}
+
+bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue&, std::string& outError) {
+    outError = "WASAPI audio output is only available on Windows.";
+    return false;
+}
+
+void WasapiAudioOutput::Stop() {
+    stopRequested_.store(true);
+    if (thread_.joinable()) thread_.join();
+    active_.store(false);
+}
+
+void WasapiAudioOutput::PublishStartup(bool, const std::string&) {}
+
+void WasapiAudioOutput::Run(decode::AudioPlaybackQueue&) noexcept {}
+
+} // namespace playlink::output
+
+#endif

@@ -6,6 +6,8 @@
 #include "ingest/SrtIngestEngine.hpp"
 #include "pipeline/VideoIngestPipeline.hpp"
 #include "output/OutputDevices.hpp"
+#include "output/WasapiAudioOutput.hpp"
+#include "decode/AudioPlaybackQueue.hpp"
 #include "decode/MediaPresentationScheduler.hpp"
 #include "decode/MediaStartupPolicy.hpp"
 #include "decode/PresentationWait.hpp"
@@ -170,6 +172,10 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         report("Video stream detected; decoding is active.");
         output::NdiOutput ndiOutput;
         output::DeckLinkOutput deckLinkOutput;
+        decode::AudioPlaybackQueue audioQueue;
+        output::WasapiAudioOutput audioOutput;
+        bool audioOutputActive = false;
+        bool audioOutputAttempted = false;
         bool ndiActive = false;
         bool sdiActive = false;
         bool frameCallbackActive = static_cast<bool>(frameCallback_);
@@ -307,11 +313,13 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     }
 
                     bool currentVideoBuffered = false;
+                    bool currentAudioBuffered = false;
                     if (!bufferLimitWouldBeExceeded && hasMediaFrame &&
                         !(isAudioFrame && !expectAudio)) {
                         startupBufferedBytes += incomingBytes;
                         if (isAudioFrame) {
                             startupBuffer.emplace_back(std::move(audioFrame));
+                            currentAudioBuffered = true;
                         } else {
                             startupBuffer.emplace_back(std::move(frame));
                             currentVideoBuffered = true;
@@ -328,6 +336,36 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     startupPending = false;
                     report(expectAudio ? "Shared audio/video presentation clock established."
                                        : "Video presentation clock established.");
+
+                    // Prime the bounded PCM queue before starting WASAPI so the
+                    // device does not begin with an avoidable initial underrun.
+                    if (expectAudio && !audioOutputAttempted) {
+                        audioOutputAttempted = true;
+                        for (const auto& pending : startupBuffer) {
+                            if (const auto* bufferedAudio =
+                                    std::get_if<decode::DecodedAudioFrame>(&pending)) {
+                                if (!audioQueue.Push(*bufferedAudio)) {
+                                    report("A decoded audio block exceeded the playback queue limit and was dropped.");
+                                }
+                            }
+                        }
+                        if (isAudioFrame && !currentAudioBuffered &&
+                            !audioQueue.Push(audioFrame)) {
+                            report("The first decoded audio block exceeded the playback queue limit and was dropped.");
+                        }
+                        std::string audioError;
+                        if (audioQueue.GetStats().queuedSamples > 0 &&
+                            audioOutput.Start(audioQueue, audioError)) {
+                            audioOutputActive = true;
+                            report("Windows audio playback active (WASAPI, 48 kHz stereo).");
+                        } else {
+                            audioQueue.Clear();
+                            report("Windows audio playback unavailable; continuing video reception. " +
+                                   (audioError.empty() ? std::string("No startup audio samples were queued.")
+                                                       : audioError));
+                        }
+                    }
+
                     for (const auto& pending : startupBuffer) {
                         if (const auto* bufferedVideo = std::get_if<decode::DecodedFrame>(&pending)) {
                             if (waitForVideoDeadline(bufferedVideo->ptsSamples)) presentVideoFrame(*bufferedVideo);
@@ -340,9 +378,22 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     }
                     continue;
                 }
-                // Audio is decoded and consumed in order; audio-device output
-                // is intentionally outside this phase.
-                if (isAudioFrame) continue;
+                if (isAudioFrame) {
+                    if (audioOutputActive && !audioQueue.Push(audioFrame)) {
+                        report("A decoded audio block exceeded the playback queue limit and was dropped.");
+                    }
+                    if (audioOutputActive && !audioOutput.IsActive()) {
+                        audioOutputActive = false;
+                        audioQueue.Clear();
+                        report("Windows audio device stopped; video reception will continue.");
+                    }
+                    continue;
+                }
+                if (audioOutputActive && !audioOutput.IsActive()) {
+                    audioOutputActive = false;
+                    audioQueue.Clear();
+                    report("Windows audio device stopped; video reception will continue.");
+                }
                 if (waitForVideoDeadline(frame.ptsSamples)) presentVideoFrame(frame);
                 continue;
             }
@@ -362,6 +413,10 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             // The demuxer/decoder state belongs to the old transport session.
             // Tear it down before reopening SRT, then probe a fresh MPEG-TS
             // stream and initialize FFmpeg again after the transport returns.
+            audioOutput.Stop();
+            audioOutputActive = false;
+            audioOutputAttempted = false;
+            audioQueue.Clear();
             pipeline.Close();
             const int delayMs = (std::max)(0, reconnectStatus.nextRetryDelayMs);
             report("SRT disconnected; retrying in " + std::to_string(delayMs) + " ms.");
@@ -418,6 +473,8 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             report("Video stream restored; rebuilding the shared A/V presentation clock.");
         }
 
+        audioOutput.Stop();
+        audioQueue.Clear();
         ndiOutput.Close();
         deckLinkOutput.Close();
         pipeline.Close();
