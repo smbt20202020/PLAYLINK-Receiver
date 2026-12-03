@@ -57,7 +57,17 @@ int main() {
     CHECK(TryMapAudioClockDeadline(snapshot, 48000, 15000000, 5000000000LL, deadline));
     CHECK(deadline == 5500000000LL);
 
+    // WASAPI device positions may be nonzero at stream start. The media
+    // anchor must map to the captured device-clock anchor, not device tick 0.
+    snapshot.deviceAnchorPosition = 240000;
+    snapshot.devicePosition = 264000;
+    snapshot.qpcPosition100ns = 15000000;
+    snapshot.mediaAnchorSamples = 0;
+    CHECK(TryMapAudioClockDeadline(snapshot, 48000, 15000000, 5000000000LL, deadline));
+    CHECK(deadline == 5500000000LL);
+
     // Signed media anchors are valid.
+    snapshot.deviceAnchorPosition = 0;
     snapshot.devicePosition = 0;
     snapshot.qpcPosition100ns = 10000000;
     snapshot.mediaAnchorSamples = -48000;
