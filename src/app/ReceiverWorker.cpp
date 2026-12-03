@@ -97,22 +97,15 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             // A UI/status callback must never terminate the receiver thread.
         }
     };
-    // Always publish a final status after running_ becomes false. The UI uses
-    // this notification to re-enable Start after both normal and error exits.
+    // Mark the worker as stopped on every exit without publishing a
+    // generic status message. A completion message here would overwrite the
+    // useful SRT/pipeline error already sent through the status callback.
     struct CompletionNotifier {
         std::atomic<bool>& running;
-        std::function<void()> notify;
         ~CompletionNotifier() noexcept {
             running.store(false);
-            try {
-                if (notify) notify();
-            } catch (...) {
-                // Destructors must not propagate callback exceptions.
-            }
         }
-    } completion{running_, [report]() {
-        report("Receiver worker stopped.");
-    }};
+    } completion{running_};
 
     try {
         // ChannelManager requires an administrator session to register a
