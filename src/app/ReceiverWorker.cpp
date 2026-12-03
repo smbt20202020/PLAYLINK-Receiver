@@ -386,7 +386,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                         audioOutputActive = false;
                         audioQueue.Clear();
                         std::string audioError;
-                        if (audioOutput.GetLastError(audioError)) {
+                        if (audioOutput.GetRuntimeError(audioError)) {
                             report("Windows audio output stopped: " + audioError +
                                    " Video reception will continue.");
                         } else {
@@ -399,7 +399,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                     audioOutputActive = false;
                     audioQueue.Clear();
                     std::string audioError;
-                        if (audioOutput.GetLastError(audioError)) {
+                        if (audioOutput.GetRuntimeError(audioError)) {
                             report("Windows audio output stopped: " + audioError +
                                    " Video reception will continue.");
                         } else {
