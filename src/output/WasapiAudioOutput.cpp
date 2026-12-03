@@ -321,6 +321,13 @@ void WasapiAudioOutput::Stop() {
     active_.store(false);
 }
 
+bool WasapiAudioOutput::GetRuntimeError(std::string& outError) const {
+    outError.clear();
+    return false;
+}
+
+void WasapiAudioOutput::PublishRuntimeError(const std::string&) {}
+
 void WasapiAudioOutput::PublishStartup(bool, const std::string&) {}
 
 void WasapiAudioOutput::Run(decode::AudioPlaybackQueue&, int64_t, int64_t) noexcept {}
