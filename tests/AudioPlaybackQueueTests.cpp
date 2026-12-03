@@ -1,4 +1,5 @@
 #include "decode/AudioPlaybackQueue.hpp"
+#include "decode/AudioPresentationOffset.hpp"
 
 #include <array>
 #include <cassert>
@@ -23,6 +24,18 @@ static DecodedAudioFrame MakeFrame(int count, int64_t pts, float base) {
 }
 
 int main() {
+    uint64_t silenceFrames = 999;
+    assert(playlink::decode::TryGetAudioSilenceFrames(1000, 1000, silenceFrames));
+    assert(silenceFrames == 0);
+    assert(playlink::decode::TryGetAudioSilenceFrames(1000, 1048, silenceFrames));
+    assert(silenceFrames == 48);
+    assert(playlink::decode::TryGetAudioSilenceFrames(-100, 100, silenceFrames));
+    assert(silenceFrames == 200);
+    assert(!playlink::decode::TryGetAudioSilenceFrames(100, 99, silenceFrames));
+    assert(silenceFrames == 0);
+    assert(!playlink::decode::TryGetAudioSilenceFrames(
+        -100, (std::numeric_limits<int64_t>::max)(), silenceFrames));
+    assert(silenceFrames == 0);
     AudioPlaybackQueue queue({8, 8U * 2U * sizeof(float)});
     auto first = MakeFrame(5, 1000, 1.0F);
     auto second = MakeFrame(3, 1005, 10.0F);
