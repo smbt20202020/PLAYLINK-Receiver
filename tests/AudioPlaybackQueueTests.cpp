@@ -28,6 +28,8 @@ int main() {
     auto second = MakeFrame(3, 1005, 10.0F);
     assert(queue.Push(first));
     assert(queue.Push(second));
+    int64_t nextPts = 0;
+    assert(queue.PeekNextPtsSamples(nextPts) && nextPts == 1000);
     assert(!queue.Push(MakeFrame(1, 1008, 20.0F)));
     auto stats = queue.GetStats();
     assert(stats.queuedSamples == 8);
@@ -39,6 +41,7 @@ int main() {
     int64_t pts = 0;
     assert(queue.Read(output.data(), 3, pts) == 3);
     assert(pts == 1000);
+    assert(queue.PeekNextPtsSamples(nextPts) && nextPts == 1003);
     assert(output[0] == 1.0F && output[1] == -1.0F);
     assert(output[4] == 3.0F && output[5] == -3.0F);
     stats = queue.GetStats();
@@ -55,6 +58,7 @@ int main() {
     assert(stats.queuedSamples == 0 && stats.queuedBytes == 0 && stats.blocks == 0);
     assert(stats.samplesWritten == 8 && stats.samplesRead == 8);
     assert(queue.Read(remainder.data(), 6, pts) == 0);
+    assert(!queue.PeekNextPtsSamples(nextPts));
     assert(pts == (std::numeric_limits<int64_t>::min)());
 
     auto invalid = MakeFrame(2, 2000, 1.0F);
@@ -71,6 +75,7 @@ int main() {
 
     assert(queue.Push(MakeFrame(2, 3000, 2.0F)));
     queue.Clear();
+    assert(!queue.PeekNextPtsSamples(nextPts));
     stats = queue.GetStats();
     assert(stats.queuedSamples == 0 && stats.queuedBytes == 0 && stats.blocks == 0);
     assert(stats.samplesWritten == 10 && stats.samplesRead == 8);
