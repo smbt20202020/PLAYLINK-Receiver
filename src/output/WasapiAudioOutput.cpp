@@ -43,6 +43,7 @@ bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, int64_t mediaAn
     }
     stopRequested_.store(false);
     active_.store(false);
+    ClearAudioClock();
     {
         std::lock_guard<std::mutex> lock(runtimeErrorMutex_);
         runtimeError_.clear();
@@ -70,12 +71,48 @@ void WasapiAudioOutput::Stop() {
     stopRequested_.store(true);
     if (thread_.joinable()) thread_.join();
     active_.store(false);
+    ClearAudioClock();
 }
 
 bool WasapiAudioOutput::GetRuntimeError(std::string& outError) const {
     std::lock_guard<std::mutex> lock(runtimeErrorMutex_);
     outError = runtimeError_;
     return !outError.empty();
+}
+
+bool WasapiAudioOutput::GetPresentationDeadline(
+    int64_t ptsSamples, int64_t& deadlineSteadyNs) const {
+    decode::AudioClockSnapshot snapshot;
+    {
+        std::lock_guard<std::mutex> lock(audioClockMutex_);
+        snapshot = audioClockSnapshot_;
+    }
+    if (snapshot.publishedSteadyNs <= 0) return false;
+
+    const int64_t steadyNowNs =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (steadyNowNs < snapshot.publishedSteadyNs ||
+        steadyNowNs - snapshot.publishedSteadyNs > 500000000LL) {
+        return false;
+    }
+
+    LARGE_INTEGER qpcNow{};
+    if (!QueryPerformanceCounter(&qpcNow) || qpcNow.QuadPart < 0) return false;
+    return decode::TryMapAudioClockDeadline(
+        snapshot, ptsSamples, static_cast<uint64_t>(qpcNow.QuadPart),
+        steadyNowNs, deadlineSteadyNs);
+}
+
+void WasapiAudioOutput::PublishAudioClock(
+    const decode::AudioClockSnapshot& snapshot) {
+    std::lock_guard<std::mutex> lock(audioClockMutex_);
+    audioClockSnapshot_ = snapshot;
+}
+
+void WasapiAudioOutput::ClearAudioClock() {
+    std::lock_guard<std::mutex> lock(audioClockMutex_);
+    audioClockSnapshot_ = {};
 }
 
 void WasapiAudioOutput::PublishRuntimeError(const std::string& error) {
@@ -104,11 +141,16 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
     IMMDevice* device = nullptr;
     IAudioClient* audioClient = nullptr;
     IAudioRenderClient* renderClient = nullptr;
+    IAudioClock* audioClock = nullptr;
+    UINT64 audioClockFrequency = 0;
+    LARGE_INTEGER qpcFrequency{};
     HANDLE renderEvent = nullptr;
     bool clientStarted = false;
 
     const auto cleanup = [&]() noexcept {
         if (clientStarted && audioClient) audioClient->Stop();
+        ClearAudioClock();
+        SafeRelease(audioClock);
         SafeRelease(renderClient);
         SafeRelease(audioClient);
         SafeRelease(device);
@@ -175,6 +217,21 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         cleanup();
         return;
     }
+
+    // Keep all WASAPI interfaces on this render thread. The worker receives
+    // only immutable numeric clock snapshots, never a cross-thread COM pointer.
+    if (SUCCEEDED(audioClient->GetService(IID_PPV_ARGS(&audioClock))) &&
+        audioClock) {
+        if (FAILED(audioClock->GetFrequency(&audioClockFrequency)) ||
+            audioClockFrequency == 0) {
+            SafeRelease(audioClock);
+            audioClockFrequency = 0;
+        }
+    }
+    if (!QueryPerformanceFrequency(&qpcFrequency) || qpcFrequency.QuadPart <= 0) {
+        qpcFrequency.QuadPart = 0;
+    }
+    decode::AudioClockRateEstimator audioClockRateEstimator;
 
     std::vector<float> samples;
     try {
@@ -258,6 +315,33 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
     }
     clientStarted = true;
 
+    const auto publishAudioClockSnapshot = [&]() noexcept {
+        if (!audioClock || audioClockFrequency == 0 || qpcFrequency.QuadPart <= 0) return;
+        UINT64 devicePosition = 0;
+        UINT64 qpcPosition100ns = 0;
+        const HRESULT clockResult =
+            audioClock->GetPosition(&devicePosition, &qpcPosition100ns);
+        // S_FALSE means the position sample was too slow to be considered
+        // accurate. Keep the previous snapshot rather than publishing jitter.
+        if (clockResult != S_OK || devicePosition == 0) return;
+
+        audioClockRateEstimator.Observe(
+            devicePosition, qpcPosition100ns, audioClockFrequency);
+        decode::AudioClockSnapshot snapshot;
+        snapshot.devicePosition = devicePosition;
+        snapshot.qpcPosition100ns = qpcPosition100ns;
+        snapshot.deviceFrequency = audioClockFrequency;
+        snapshot.effectiveFrequency =
+            audioClockRateEstimator.GetEffectiveFrequency(audioClockFrequency);
+        snapshot.qpcFrequency = static_cast<uint64_t>(qpcFrequency.QuadPart);
+        snapshot.mediaAnchorSamples = mediaAnchorSamples;
+        snapshot.publishedSteadyNs =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        PublishAudioClock(snapshot);
+    };
+    publishAudioClockSnapshot();
+
     while (!stopRequested_.load()) {
         const DWORD waitResult = WaitForSingleObject(renderEvent, 100);
         if (stopRequested_.load()) break;
@@ -269,6 +353,8 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
                 : "The Windows audio render event returned an unexpected wait status.");
             break;
         }
+
+        publishAudioClockSnapshot();
 
         UINT32 paddingFrames = 0;
         hr = audioClient->GetCurrentPadding(&paddingFrames);
@@ -335,6 +421,14 @@ bool WasapiAudioOutput::GetRuntimeError(std::string& outError) const {
     outError.clear();
     return false;
 }
+
+bool WasapiAudioOutput::GetPresentationDeadline(int64_t, int64_t&) const {
+    return false;
+}
+
+void WasapiAudioOutput::PublishAudioClock(const decode::AudioClockSnapshot&) {}
+
+void WasapiAudioOutput::ClearAudioClock() {}
 
 void WasapiAudioOutput::PublishRuntimeError(const std::string&) {}
 
