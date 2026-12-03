@@ -69,6 +69,9 @@ int main() {
     snapshot.qpcFrequency = 0;
     CHECK(!TryMapAudioClockDeadline(snapshot, 0, 10000000, 5000000000LL, deadline));
     snapshot.qpcFrequency = 10000000;
+    snapshot.qpcPosition100ns = 0;
+    CHECK(!TryMapAudioClockDeadline(snapshot, 0, 10000000, 5000000000LL, deadline));
+    snapshot.qpcPosition100ns = 10000000;
     snapshot.mediaAnchorSamples = 0;
     CHECK(!TryMapAudioClockDeadline(snapshot, 48000, 10000000,
         (std::numeric_limits<int64_t>::max)() - 10, deadline));
