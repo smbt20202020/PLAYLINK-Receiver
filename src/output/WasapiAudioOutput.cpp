@@ -342,13 +342,12 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         if (clockResult != S_OK || devicePosition == 0 ||
             qpcPosition100ns == 0) return;
 
-        if (!audioClockAnchorSet) {
-            // Some endpoints do not provide a usable clock position until
-            // playback has started. In that case, establish the origin from
-            // the first valid running-clock sample.
-            audioClockAnchorPosition = devicePosition;
-            audioClockAnchorSet = true;
-        }
+        // Without a clock position captured before Start(), the media
+        // origin cannot be correlated reliably with the running device clock.
+        // Do not publish a guessed anchor: the presentation scheduler will
+        // safely use its steady-clock fallback instead.
+        if (!audioClockAnchorSet) return;
+
         audioClockRateEstimator.Observe(
             devicePosition, qpcPosition100ns, audioClockFrequency);
         decode::AudioClockSnapshot snapshot;
