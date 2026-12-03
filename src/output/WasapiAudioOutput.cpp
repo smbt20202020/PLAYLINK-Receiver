@@ -161,7 +161,15 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMo
         return;
     }
 
-    std::vector<float> samples(static_cast<std::size_t>(bufferFrames) * 2U);
+    std::vector<float> samples;
+    try {
+        samples.resize(static_cast<std::size_t>(bufferFrames) * 2U);
+    } catch (...) {
+        PublishStartup(false, "Could not allocate the Windows audio render buffer.");
+        cleanup();
+        return;
+    }
+
     BYTE* initialDestination = nullptr;
     if (FAILED(renderClient->GetBuffer(bufferFrames, &initialDestination)) ||
         !initialDestination) {
@@ -186,9 +194,6 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMo
         return;
     }
 
-    active_.store(true);
-    PublishStartup(true, {});
-
     // Prefill the WASAPI buffer before starting it at the receiver's common
     // monotonic anchor, so the first audible sample is not delayed by one
     // render-event period.
@@ -198,16 +203,21 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t startAtMo
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     if (stopRequested_.load()) {
+        PublishStartup(false, "Windows audio playback was stopped before the device started.");
         cleanup();
         return;
     }
 
     hr = audioClient->Start();
     if (FAILED(hr)) {
+        PublishStartup(false, "Windows audio device failed to start playback.");
         cleanup();
         return;
     }
     clientStarted = true;
+    active_.store(true);
+    PublishStartup(true, {});
+
     while (!stopRequested_.load()) {
         const DWORD waitResult = WaitForSingleObject(renderEvent, 100);
         if (stopRequested_.load()) break;
