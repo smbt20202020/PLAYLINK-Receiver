@@ -73,6 +73,15 @@ public:
         return true;
     }
 
+    bool PeekNextPtsSamples(int64_t& ptsSamples) const {
+        ptsSamples = (std::numeric_limits<int64_t>::min)();
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (blocks_.empty()) return false;
+        ptsSamples = blocks_.front().ptsSamples +
+                     static_cast<int64_t>(blocks_.front().offset);
+        return true;
+    }
+
     // Copies at most maxFrames stereo frames into interleaved output.
     // firstPtsSamples is the timestamp of the first returned frame.
     std::size_t Read(float* output, std::size_t maxFrames, int64_t& firstPtsSamples) {
