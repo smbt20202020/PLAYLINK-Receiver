@@ -44,6 +44,10 @@ bool WasapiAudioOutput::Start(decode::AudioPlaybackQueue& queue, int64_t mediaAn
     }
     stopRequested_.store(false);
     active_.store(false);
+    {
+        std::lock_guard<std::mutex> lock(runtimeErrorMutex_);
+        runtimeError_.clear();
+    }
     try {
         thread_ = std::thread(&WasapiAudioOutput::Run, this, std::ref(queue), mediaAnchorSamples, startAtMonotonicNs);
     } catch (...) {
@@ -67,6 +71,17 @@ void WasapiAudioOutput::Stop() {
     stopRequested_.store(true);
     if (thread_.joinable()) thread_.join();
     active_.store(false);
+}
+
+bool WasapiAudioOutput::GetLastError(std::string& outError) const {
+    std::lock_guard<std::mutex> lock(runtimeErrorMutex_);
+    outError = runtimeError_;
+    return !outError.empty();
+}
+
+void WasapiAudioOutput::PublishRuntimeError(const std::string& error) {
+    std::lock_guard<std::mutex> lock(runtimeErrorMutex_);
+    runtimeError_ = error;
 }
 
 void WasapiAudioOutput::PublishStartup(bool success, const std::string& error) {
@@ -241,25 +256,45 @@ void WasapiAudioOutput::Run(decode::AudioPlaybackQueue& queue, int64_t mediaAnch
         const DWORD waitResult = WaitForSingleObject(renderEvent, 100);
         if (stopRequested_.load()) break;
         if (waitResult == WAIT_TIMEOUT) continue;
-        if (waitResult != WAIT_OBJECT_0) break;
+        if (waitResult != WAIT_OBJECT_0) {
+            PublishRuntimeError(waitResult == WAIT_FAILED
+                ? "Waiting for the Windows audio render event failed (Win32 error " +
+                      std::to_string(GetLastError()) + ")."
+                : "The Windows audio render event returned an unexpected wait status.");
+            break;
+        }
 
         UINT32 paddingFrames = 0;
-        if (FAILED(audioClient->GetCurrentPadding(&paddingFrames)) ||
-            paddingFrames > bufferFrames) {
+        hr = audioClient->GetCurrentPadding(&paddingFrames);
+        if (FAILED(hr)) {
+            PublishRuntimeError("Could not query Windows audio buffer padding (HRESULT " +
+                                 std::to_string(static_cast<unsigned long>(hr)) + ").");
+            break;
+        }
+        if (paddingFrames > bufferFrames) {
+            PublishRuntimeError("Windows audio reported buffer padding larger than its render buffer.");
             break;
         }
         const UINT32 availableFrames = bufferFrames - paddingFrames;
         if (availableFrames == 0) continue;
 
         BYTE* destination = nullptr;
-        if (FAILED(renderClient->GetBuffer(availableFrames, &destination)) || !destination) {
+        hr = renderClient->GetBuffer(availableFrames, &destination);
+        if (FAILED(hr) || !destination) {
+            PublishRuntimeError("Could not acquire the Windows audio render buffer (HRESULT " +
+                                 std::to_string(static_cast<unsigned long>(hr)) + ").");
             break;
         }
 
         const std::size_t totalSamples = static_cast<std::size_t>(availableFrames) * 2U;
         fillRenderBuffer(samples.data(), static_cast<std::size_t>(availableFrames));
         std::memcpy(destination, samples.data(), totalSamples * sizeof(float));
-        if (FAILED(renderClient->ReleaseBuffer(availableFrames, 0))) break;
+        hr = renderClient->ReleaseBuffer(availableFrames, 0);
+        if (FAILED(hr)) {
+            PublishRuntimeError("Could not submit the Windows audio render buffer (HRESULT " +
+                                 std::to_string(static_cast<unsigned long>(hr)) + ").");
+            break;
+        }
     }
 
     cleanup();
