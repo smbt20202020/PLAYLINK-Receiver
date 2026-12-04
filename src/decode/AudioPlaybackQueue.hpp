@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <deque>
 #include <limits>
 #include <mutex>
@@ -29,6 +30,7 @@ public:
         uint64_t samplesRead = 0;
         uint64_t samplesDiscarded = 0;
         uint64_t rejectedBlocks = 0;
+        float peakSampleMagnitude = 0.0F;
     };
 
     AudioPlaybackQueue() = default;
@@ -184,9 +186,13 @@ public:
             const uint64_t cursorRoom = maxPts - static_cast<uint64_t>(cursor);
             if (static_cast<uint64_t>(count) > cursorRoom) break;
             for (std::size_t i = 0; i < count; ++i) {
-                output[(written + i) * 2U] = block.samples[block.offset + i];
-                output[(written + i) * 2U + 1U] =
-                    block.samples[block.sampleCount + block.offset + i];
+                const float left = block.samples[block.offset + i];
+                const float right = block.samples[block.sampleCount + block.offset + i];
+                output[(written + i) * 2U] = left;
+                output[(written + i) * 2U + 1U] = right;
+                stats_.peakSampleMagnitude = (std::max)(
+                    stats_.peakSampleMagnitude,
+                    (std::max)(std::abs(left), std::abs(right)));
             }
             block.offset += count;
             written += count;
