@@ -169,6 +169,8 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         output::WasapiAudioOutput audioOutput;
         bool audioOutputActive = false;
         bool audioOutputAttempted = false;
+        bool audioDiagnosticsReported = false;
+        auto audioOutputStartedAt = std::chrono::steady_clock::time_point{};
         bool ndiActive = false;
         bool sdiActive = false;
         bool frameCallbackActive = static_cast<bool>(frameCallback_);
@@ -253,6 +255,17 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
             decode::DecodedAudioFrame audioFrame;
             bool isAudioFrame = false;
             error.clear();
+            if (audioOutputActive && !audioDiagnosticsReported &&
+                std::chrono::steady_clock::now() - audioOutputStartedAt >=
+                    std::chrono::seconds(2)) {
+                const auto audioStats = audioQueue.GetStats();
+                report("Audio diagnostics after 2 seconds: WASAPI active; aligned samples rendered=" +
+                       std::to_string(audioStats.samplesRead) +
+                       ", timestamp-discarded=" + std::to_string(audioStats.samplesDiscarded) +
+                       ", queued=" + std::to_string(audioStats.queuedSamples) +
+                       ", peak PCM level=" + std::to_string(audioStats.peakSampleMagnitude) + ".");
+                audioDiagnosticsReported = true;
+            }
             if (pipeline.ReadNextMediaFrame(frame, audioFrame, isAudioFrame, error)) {
                 if (startupPending) {
                     const bool hasMediaFrame = isAudioFrame || !frame.pixels.empty();
@@ -375,6 +388,8 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                         if (audioQueue.GetStats().queuedSamples > 0 &&
                             audioOutput.Start(audioQueue, plan.mediaAnchorSamples, plan.monotonicAnchorNs, audioError)) {
                             audioOutputActive = true;
+                            audioOutputStartedAt = std::chrono::steady_clock::now();
+                            audioDiagnosticsReported = false;
                             report("Windows audio playback prepared and scheduled on the shared A/V clock (WASAPI, 48 kHz stereo).");
                         } else {
                             audioQueue.Clear();
