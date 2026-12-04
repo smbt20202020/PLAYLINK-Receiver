@@ -176,6 +176,39 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
                 return false;
             }
 
+            // Apply the color matrix and range signalled by the decoded
+            // stream. If metadata is unspecified, use the conventional SD
+            // (BT.601) / HD (BT.709) fallback rather than relying on
+            // libswscale's implicit defaults. RGB output is full-range.
+            int colorSpace = SWS_CS_ITU709;
+            switch (frame_->colorspace) {
+                case AVCOL_SPC_BT470BG:
+                case AVCOL_SPC_SMPTE170M:
+                    colorSpace = SWS_CS_ITU601;
+                    break;
+                case AVCOL_SPC_BT2020_NCL:
+                case AVCOL_SPC_BT2020_CL:
+                    colorSpace = SWS_CS_BT2020;
+                    break;
+                case AVCOL_SPC_UNSPECIFIED:
+                    colorSpace = height <= 576 ? SWS_CS_ITU601 : SWS_CS_ITU709;
+                    break;
+                default:
+                    colorSpace = SWS_CS_ITU709;
+                    break;
+            }
+            const int* colorCoefficients = sws_getCoefficients(colorSpace);
+            const int sourceFullRange = frame_->color_range == AVCOL_RANGE_JPEG ? 1 : 0;
+            if (!colorCoefficients ||
+                sws_setColorspaceDetails(swsContext_, colorCoefficients,
+                                         sourceFullRange, colorCoefficients, 1,
+                                         0, 1 << 16, 1 << 16) < 0) {
+                outError = "Could not apply the decoded video's color range and matrix.";
+                stats_.lastError = outError;
+                av_frame_unref(frame_);
+                return false;
+            }
+
             DecodedFrame decoded;
             decoded.pixels.resize(static_cast<std::size_t>(required));
             uint8_t* dstData[4] = {decoded.pixels.data(), nullptr, nullptr, nullptr};
