@@ -226,6 +226,11 @@ bool FrameDecoder::DecodePacket(const uint8_t* packetData, std::size_t packetSiz
             decoded.height = height;
             decoded.fpsNum = config_.fpsNum;
             decoded.fpsDen = config_.fpsDen;
+            const char* pixelFormatName = av_get_pix_fmt_name(
+                static_cast<AVPixelFormat>(frame_->format));
+            decoded.pixelFormatName = pixelFormatName ? pixelFormatName : "unknown";
+            decoded.colorSpace = static_cast<int>(frame_->colorspace);
+            decoded.colorRange = static_cast<int>(frame_->color_range);
             const int64_t decodedPts = ResolveDecodedTimestamp(
                 frame_->best_effort_timestamp, frame_->pts);
             decoded.pts = decodedPts < 0 ? 0 : static_cast<uint64_t>(decodedPts);
