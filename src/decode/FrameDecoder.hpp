@@ -42,6 +42,9 @@ struct DecodedFrame {
     int fpsDen = 1;
     uint64_t pts = 0;
     int64_t ptsSamples = (std::numeric_limits<int64_t>::min)();
+    std::string pixelFormatName;
+    int colorSpace = 0;
+    int colorRange = 0;
     playlink::output::VideoFrameView AsView() const {
         playlink::output::VideoFrameView view;
         view.data = pixels.empty() ? nullptr : pixels.data();
