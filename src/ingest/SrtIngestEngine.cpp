@@ -1,7 +1,14 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 #include "ingest/SrtIngestEngine.hpp"
+#include "ingest/ReconnectBackoff.hpp"
+#include "ingest/SrtConfigValidation.hpp"
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 
 #if defined(PLAYLINK_HAS_SRT)
 #include <srt/srt.h>
@@ -16,12 +23,6 @@
 #endif
 
 namespace playlink::ingest {
-
-namespace {
-#if defined(PLAYLINK_HAS_SRT)
-SRTSOCKET g_listenerSocket = SRT_INVALID_SOCK;
-#endif
-} // namespace
 
 SrtIngestEngine::SrtIngestEngine(playlink::core::ChannelManager& channelManager)
     : channelManager_(channelManager) {
@@ -56,19 +57,20 @@ void SrtIngestEngine::SetEventCallback(IngestEventCallback callback) {
 }
 
 bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& outError) {
-    outError.clear();
-    if (config.channelId.empty()) {
-        outError = "Channel ID is required to start ingestion.";
+    if (!ValidateSrtIngestConfig(config, outError)) {
         return false;
     }
-    if (config.port <= 0 || config.port > 65535) {
-        outError = "Invalid port number.";
-        return false;
-    }
-    if (config.role == playlink::core::TransportRole::Caller && config.host.empty()) {
-        outError = "Remote host is required in Caller mode.";
-        return false;
-    }
+
+#if !defined(PLAYLINK_HAS_SRT)
+    outError = "Native libsrt support is not included in this build. No SRT connection was opened.";
+    status_.channelId = config.channelId;
+    status_.active = false;
+    status_.connected = false;
+    status_.nativeSrtEnabled = false;
+    status_.lastMessage = outError;
+    EmitEvent(IngestEventType::Failed, status_);
+    return false;
+#endif
 
     if (!channelManager_.StartChannel(config.channelId, outError)) {
         return false;
@@ -86,20 +88,29 @@ bool SrtIngestEngine::StartStream(const SrtIngestConfig& config, std::string& ou
 
 #if defined(PLAYLINK_HAS_SRT)
     if (!OpenNativeSocket(outError)) {
+        CloseNativeSocket();
+        hasStream_ = false;
+        status_.active = false;
         status_.connected = false;
         status_.lastMessage = outError;
         channelManager_.SetChannelConnected(config.channelId, false);
         channelManager_.SetChannelState(config.channelId, playlink::core::ChannelRunState::Error);
+        std::string stopError;
+        channelManager_.StopChannel(config.channelId, stopError);
         EmitEvent(IngestEventType::Failed, status_);
         return false;
     }
 #endif
 
-    status_.connected = true;
-    status_.lastMessage = IsNativeSrtCompiled() ? "SRT socket active" : "Stream active (stub mode)";
+    status_.connected = (config.role == playlink::core::TransportRole::Caller);
+    status_.lastMessage = status_.connected ? "SRT caller connected" : "SRT listener waiting for caller";
 
-    channelManager_.SetChannelConnected(config.channelId, true);
-    EmitEvent(IngestEventType::Connected, status_);
+    channelManager_.SetChannelConnected(config.channelId, status_.connected);
+    if (status_.connected) {
+        EmitEvent(IngestEventType::Connected, status_);
+    } else {
+        EmitEvent(IngestEventType::Starting, status_);
+    }
     return true;
 }
 
@@ -137,24 +148,95 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
         outError = "Receive buffer is empty.";
         return -1;
     }
+    if (capacity > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        outError = "Receive buffer capacity exceeds the maximum supported SRT message size.";
+        return -1;
+    }
 
 #if defined(PLAYLINK_HAS_SRT)
-    if (socketHandle_ < 0 || static_cast<SRTSOCKET>(socketHandle_) == SRT_INVALID_SOCK) {
-        if (activeConfig_.role == playlink::core::TransportRole::Listener && g_listenerSocket != SRT_INVALID_SOCK) {
+    if (socketHandle_ == SRT_INVALID_SOCK) {
+        // A Caller socket can become invalid between StartStream and the first
+        // demux read (for example, after an early transport teardown). Recover
+        // the native socket here instead of terminating the worker with a
+        // misleading "socket is not open" error.
+        if (activeConfig_.role == playlink::core::TransportRole::Caller) {
+            std::string reopenError;
+            if (!OpenNativeSocket(reopenError)) {
+                status_.connected = false;
+                status_.lastMessage = reopenError.empty()
+                    ? "SRT caller socket could not be reopened."
+                    : reopenError;
+                channelManager_.SetChannelConnected(channelId, false);
+                EmitEvent(IngestEventType::Failed, status_);
+                outError = status_.lastMessage;
+                return -1;
+            }
+            status_.connected = true;
+            status_.lastMessage = "SRT caller socket restored; receiving transport data.";
+            channelManager_.SetChannelConnected(channelId, true);
+            channelManager_.SetChannelState(channelId, playlink::core::ChannelRunState::Running);
+            EmitEvent(IngestEventType::Connected, status_);
+        } else if (listenerSocketHandle_ != SRT_INVALID_SOCK) {
             sockaddr clientAddr{};
             int addrLen = sizeof(clientAddr);
-            const SRTSOCKET accepted = srt_accept(g_listenerSocket, &clientAddr, &addrLen);
+            const SRTSOCKET accepted = srt_accept(listenerSocketHandle_, &clientAddr, &addrLen);
             if (accepted == SRT_INVALID_SOCK) {
-                return 0;
+                const int acceptError = srt_getlasterror(nullptr);
+                if (acceptError == SRT_EASYNCRCV || acceptError == SRT_ETIMEOUT) {
+                    return 0;
+                }
+                outError = std::string("SRT accept error: ") + srt_getlasterror_str();
+                const std::string reason = outError;
+                HandleConnectionLost(channelId, reason, outError);
+                return -1;
             }
-            socketHandle_ = static_cast<int>(accepted);
+            if (!activeConfig_.streamId.empty()) {
+                char incomingStreamId[513]{};
+                int streamIdLength = static_cast<int>(sizeof(incomingStreamId));
+                if (srt_getsockopt(accepted, 0, SRTO_STREAMID,
+                                   incomingStreamId, &streamIdLength) == SRT_ERROR) {
+                    const std::string reason =
+                        std::string("Could not read incoming SRT Stream ID: ") +
+                        srt_getlasterror_str();
+                    srt_close(accepted);
+                    status_.lastMessage = reason;
+                    EmitEvent(IngestEventType::Failed, status_);
+                    return 0;
+                }
+                if (streamIdLength < 0 || streamIdLength > 512 ||
+                    std::string(incomingStreamId,
+                                static_cast<std::size_t>(streamIdLength)) != activeConfig_.streamId) {
+                    srt_close(accepted);
+                    status_.lastMessage = "Rejected SRT caller: Stream ID did not match.";
+                    EmitEvent(IngestEventType::Failed, status_);
+                    return 0;
+                }
+            }
+
+            socketHandle_ = accepted;
+            status_.connected = true;
+            status_.lastMessage = "SRT client accepted";
+            channelManager_.SetChannelConnected(channelId, true);
+            channelManager_.SetChannelState(channelId, playlink::core::ChannelRunState::Running);
+            EmitEvent(IngestEventType::Connected, status_);
         } else {
-            outError = "SRT socket is not open.";
+            outError = "SRT listener socket is not open; restart the listener to bind its port again.";
+            status_.connected = false;
+            status_.lastMessage = outError;
+            EmitEvent(IngestEventType::Failed, status_);
             return -1;
         }
     }
 
-    const int received = srt_recvmsg(static_cast<SRTSOCKET>(socketHandle_),
+    if (socketHandle_ == SRT_INVALID_SOCK) {
+        outError = "SRT socket recovery did not produce a valid receive socket.";
+        status_.connected = false;
+        status_.lastMessage = outError;
+        EmitEvent(IngestEventType::Failed, status_);
+        return -1;
+    }
+
+    const int received = srt_recvmsg(socketHandle_,
                                      reinterpret_cast<char*>(buffer),
                                      static_cast<int>(capacity));
     if (received == SRT_ERROR) {
@@ -162,8 +244,22 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
         if (lastErr == SRT_EASYNCRCV || lastErr == SRT_ETIMEOUT) {
             return 0;
         }
-        outError = std::string("SRT receive error: ") + srt_getlasterror_str();
-        HandleConnectionLost(channelId, outError, outError);
+        // Preserve the native receive failure before HandleConnectionLost()
+        // closes the socket and potentially overwrites libsrt's thread-local error.
+        int systemError = 0;
+        const int srtErrorCode = srt_getlasterror(&systemError);
+        const char* rawErrorText = srt_getlasterror_str();
+        const std::string errorText =
+            rawErrorText != nullptr && rawErrorText[0] != '\\0'
+                ? rawErrorText
+                : "libsrt did not provide an error description";
+        const int socketState = static_cast<int>(srt_getsockstate(socketHandle_));
+        outError = "SRT receive error: " + errorText +
+                   " (libsrt error=" + std::to_string(srtErrorCode) +
+                   ", system error=" + std::to_string(systemError) +
+                   ", socket state=" + std::to_string(socketState) + ").";
+        const std::string reason = outError;
+        HandleConnectionLost(channelId, reason, outError);
         return -1;
     }
     if (received > 0) {
@@ -173,7 +269,8 @@ int SrtIngestEngine::PollPacket(const std::string& channelId, unsigned char* buf
 #else
     (void)buffer;
     (void)capacity;
-    return 0;
+    outError = "Native libsrt support is unavailable in this build.";
+    return -1;
 #endif
 }
 
@@ -210,18 +307,67 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
     }
 
     const int latency = activeConfig_.latencyMs;
-    srt_setsockopt(sock, 0, SRTO_RCVLATENCY, &latency, sizeof(latency));
-    srt_setsockopt(sock, 0, SRTO_PEERLATENCY, &latency, sizeof(latency));
-
     const int rcvTimeout = activeConfig_.recvTimeoutMs;
-    srt_setsockopt(sock, 0, SRTO_RCVTIMEO, &rcvTimeout, sizeof(rcvTimeout));
+    if (srt_setsockopt(sock, 0, SRTO_RCVLATENCY, &latency, sizeof(latency)) == SRT_ERROR ||
+        srt_setsockopt(sock, 0, SRTO_PEERLATENCY, &latency, sizeof(latency)) == SRT_ERROR ||
+        srt_setsockopt(sock, 0, SRTO_RCVTIMEO, &rcvTimeout, sizeof(rcvTimeout)) == SRT_ERROR) {
+        outError = std::string("Could not configure SRT latency or receive timeout: ") +
+                   srt_getlasterror_str();
+        srt_close(sock);
+        freeaddrinfo(res);
+        return false;
+    }
 
-    if (!activeConfig_.passphrase.empty()) {
+    // SRTO_RCVSYN also controls whether srt_connect/srt_accept is
+    // synchronous. Caller mode must keep it enabled until the handshake
+    // completes; otherwise srt_connect returns while the socket is still
+    // SRTS_CONNECTING and the first receive fails with SRT_ENOCONN.
+    // Listener mode needs non-blocking accept so the worker can poll safely.
+    const bool receiveSync = (activeConfig_.role == playlink::core::TransportRole::Caller);
+    if (srt_setsockopt(sock, 0, SRTO_RCVSYN, &receiveSync, sizeof(receiveSync)) == SRT_ERROR) {
+        outError = std::string("Could not configure SRT connection/receive mode: ") + srt_getlasterror_str();
+        srt_close(sock);
+        freeaddrinfo(res);
+        return false;
+    }
+
+    if (activeConfig_.passphrase.empty()) {
+        // This receiver is frequently used with unencrypted SRT relays.
+        // Explicitly disable keying/encryption instead of relying on the
+        // linked libsrt build's defaults or a stale UI key-length value.
+        const int keyLen = 0;
+        const bool enforceEncryption = false;
+        if (srt_setsockopt(sock, 0, SRTO_PBKEYLEN, &keyLen, sizeof(keyLen)) == SRT_ERROR ||
+            srt_setsockopt(sock, 0, SRTO_ENFORCEDENCRYPTION,
+                           &enforceEncryption, sizeof(enforceEncryption)) == SRT_ERROR) {
+            outError = std::string("Could not disable SRT encryption: ") + srt_getlasterror_str();
+            srt_close(sock);
+            freeaddrinfo(res);
+            return false;
+        }
+    } else {
         const int keyLen = activeConfig_.pbKeyLen;
-        srt_setsockopt(sock, 0, SRTO_PBKEYLEN, &keyLen, sizeof(keyLen));
-        srt_setsockopt(sock, 0, SRTO_PASSPHRASE,
-                       activeConfig_.passphrase.c_str(),
-                       static_cast<int>(activeConfig_.passphrase.size()));
+        if (srt_setsockopt(sock, 0, SRTO_PBKEYLEN, &keyLen, sizeof(keyLen)) == SRT_ERROR ||
+            srt_setsockopt(sock, 0, SRTO_PASSPHRASE,
+                           activeConfig_.passphrase.c_str(),
+                           static_cast<int>(activeConfig_.passphrase.size())) == SRT_ERROR) {
+            outError = std::string("Could not configure SRT encryption: ") + srt_getlasterror_str();
+            srt_close(sock);
+            freeaddrinfo(res);
+            return false;
+        }
+    }
+
+    // Stream ID is sent by the Caller. In Listener mode the configured
+    // value is an expected ID and is checked on the socket returned by accept.
+    if (activeConfig_.role == playlink::core::TransportRole::Caller &&
+        !activeConfig_.streamId.empty() &&
+        srt_setsockopt(sock, 0, SRTO_STREAMID, activeConfig_.streamId.c_str(),
+                       static_cast<int>(activeConfig_.streamId.size())) == SRT_ERROR) {
+        outError = std::string("Could not configure SRT Stream ID: ") + srt_getlasterror_str();
+        srt_close(sock);
+        freeaddrinfo(res);
+        return false;
     }
 
     int statusCode = SRT_ERROR;
@@ -236,47 +382,85 @@ bool SrtIngestEngine::OpenNativeSocket(std::string& outError) {
             srt_close(sock);
             return false;
         }
-        g_listenerSocket = sock;
+        listenerSocketHandle_ = sock;
         socketHandle_ = -1;
         return true;
+    }
+
+    const int connectTimeout = activeConfig_.connectTimeoutMs;
+    if (srt_setsockopt(sock, 0, SRTO_CONNTIMEO,
+                       &connectTimeout, sizeof(connectTimeout)) == SRT_ERROR) {
+        outError = std::string("Could not configure SRT connection timeout: ") +
+                   srt_getlasterror_str();
+        srt_close(sock);
+        freeaddrinfo(res);
+        return false;
     }
 
     statusCode = srt_connect(sock, res->ai_addr, static_cast<int>(res->ai_addrlen));
     freeaddrinfo(res);
 
     if (statusCode == SRT_ERROR) {
-        outError = std::string("SRT connection failed: ") + srt_getlasterror_str();
+        // Capture libsrt's thread-local error before making any further SRT
+        // calls; otherwise cleanup/state queries can overwrite the cause.
+        int systemError = 0;
+        const int srtErrorCode = srt_getlasterror(&systemError);
+        const char* rawErrorText = srt_getlasterror_str();
+        const std::string errorText =
+            rawErrorText != nullptr && rawErrorText[0] != '\\0'
+                ? rawErrorText
+                : "libsrt did not provide an error description";
+        const int socketState = static_cast<int>(srt_getsockstate(sock));
+
+        outError = "SRT connection failed: " + errorText +
+                   " (libsrt error=" + std::to_string(srtErrorCode) +
+                   ", system error=" + std::to_string(systemError) +
+                   ", socket state=" + std::to_string(socketState) +
+                   ", endpoint=" + activeConfig_.host + ":" +
+                   std::to_string(activeConfig_.port) + ").";
         srt_close(sock);
         return false;
     }
 
-    socketHandle_ = static_cast<int>(sock);
+    // The Caller handshake has completed with SRTO_RCVSYN enabled.
+    // Switch only the receive operation to non-blocking after connect so
+    // PollPacket can safely return to the demuxer when no packet is ready.
+    const bool nonBlockingReceive = false;
+    if (srt_setsockopt(sock, 0, SRTO_RCVSYN,
+                       &nonBlockingReceive, sizeof(nonBlockingReceive)) == SRT_ERROR) {
+        outError = std::string("SRT connected, but non-blocking receive setup failed: ") +
+                   srt_getlasterror_str();
+        srt_close(sock);
+        return false;
+    }
+
+    socketHandle_ = sock;
     return true;
 #else
-    (void)outError;
-    return true;
+    outError = "Native libsrt support is unavailable in this build.";
+    return false;
 #endif
 }
 
 void SrtIngestEngine::CloseNativeSocket() {
 #if defined(PLAYLINK_HAS_SRT)
-    if (socketHandle_ >= 0 && static_cast<SRTSOCKET>(socketHandle_) != SRT_INVALID_SOCK) {
-        srt_close(static_cast<SRTSOCKET>(socketHandle_));
-        socketHandle_ = -1;
+    if (socketHandle_ != SRT_INVALID_SOCK) {
+        srt_close(socketHandle_);
+        socketHandle_ = SRT_INVALID_SOCK;
     }
-    if (g_listenerSocket != SRT_INVALID_SOCK) {
-        srt_close(g_listenerSocket);
-        g_listenerSocket = SRT_INVALID_SOCK;
+    if (listenerSocketHandle_ != SRT_INVALID_SOCK) {
+        srt_close(listenerSocketHandle_);
+        listenerSocketHandle_ = SRT_INVALID_SOCK;
     }
 #else
     socketHandle_ = -1;
+    listenerSocketHandle_ = -1;
 #endif
 }
 
 bool SrtIngestEngine::HandleConnectionLost(const std::string& channelId,
                                            const std::string& reason,
                                            std::string& outError) {
-    outError.clear();
     if (!hasStream_ || status_.channelId != channelId) {
         outError = "Stream is not running for this channel.";
         return false;
@@ -325,29 +509,19 @@ bool SrtIngestEngine::AdvanceReconnect(const std::string& channelId, bool simula
     (void)simulateSuccess;
     std::string openErr;
     if (OpenNativeSocket(openErr)) {
-        status_.connected = true;
+        status_.connected = (activeConfig_.role == playlink::core::TransportRole::Caller);
         status_.reconnectAttempt = 0;
         status_.nextRetryDelayMs = 0;
         status_.lastMessage = "SRT reconnected";
-        channelManager_.SetChannelConnected(channelId, true);
-        channelManager_.SetChannelState(channelId, playlink::core::ChannelRunState::Running);
-        EmitEvent(IngestEventType::Connected, status_);
+        channelManager_.SetChannelConnected(channelId, status_.connected);
+        channelManager_.SetChannelState(channelId, status_.connected ? playlink::core::ChannelRunState::Running : playlink::core::ChannelRunState::Starting);
+        EmitEvent(status_.connected ? IngestEventType::Connected : IngestEventType::Starting, status_);
         return true;
     }
     return HandleConnectionLost(channelId, openErr, outError);
 #else
-    if (simulateSuccess) {
-        status_.connected = true;
-        status_.reconnectAttempt = 0;
-        status_.nextRetryDelayMs = 0;
-        status_.lastMessage = "Reconnected";
-        channelManager_.SetChannelConnected(channelId, true);
-        channelManager_.SetChannelState(channelId, playlink::core::ChannelRunState::Running);
-        EmitEvent(IngestEventType::Connected, status_);
-        return true;
-    }
-
-    return HandleConnectionLost(channelId, "Reconnect attempt failed", outError);
+    (void)simulateSuccess;
+    return HandleConnectionLost(channelId, "Native libsrt support is unavailable in this build.", outError);
 #endif
 }
 
@@ -360,16 +534,9 @@ bool SrtIngestEngine::GetStatus(const std::string& channelId, IngestStatus& outS
 }
 
 int SrtIngestEngine::ComputeNextDelayMs(int attemptNumber) const {
-    int base = std::max(100, activeConfig_.reconnect.baseDelayMs);
-    int cap = std::max(base, activeConfig_.reconnect.maxDelayMs);
-    long long delay = static_cast<long long>(base);
-    for (int i = 1; i < attemptNumber; ++i) {
-        if (delay >= cap) {
-            return cap;
-        }
-        delay *= 2;
-    }
-    return static_cast<int>(std::min<long long>(delay, cap));
+    return ComputeReconnectDelayMs(activeConfig_.reconnect.baseDelayMs,
+                                   activeConfig_.reconnect.maxDelayMs,
+                                   attemptNumber);
 }
 
 void SrtIngestEngine::EmitEvent(IngestEventType type, const IngestStatus& status) {

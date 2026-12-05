@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "core/ChannelManager.hpp"
 #include "ingest/SrtIngestTypes.hpp"
@@ -6,6 +6,10 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+
+#if defined(PLAYLINK_HAS_SRT)
+#include <srt/srt.h>
+#endif
 
 namespace playlink::ingest {
 
@@ -21,10 +25,9 @@ public:
     bool StartStream(const SrtIngestConfig& config, std::string& outError);
     bool StopStream(const std::string& channelId, std::string& outError);
 
-    // يقرأ حزمة بيانات فعلية من مقبس SRT عند تفعيل PLAYLINK_HAS_SRT
+    // Reads actual SRT transport data when PLAYLINK_HAS_SRT is enabled.
     int PollPacket(const std::string& channelId, unsigned char* buffer, std::size_t capacity, std::string& outError);
 
-    // يحدّث حالة الاتصال أو يحسب محاولة إعادة الاتصال عند انقطاع البث
     bool HandleConnectionLost(const std::string& channelId, const std::string& reason, std::string& outError);
     bool AdvanceReconnect(const std::string& channelId, bool simulateSuccess, std::string& outError);
 
@@ -42,7 +45,13 @@ private:
     SrtIngestConfig activeConfig_;
     IngestStatus status_;
     bool hasStream_ = false;
-    int socketHandle_ = -1; // SRTSOCKET عند تفعيل PLAYLINK_HAS_SRT
+#if defined(PLAYLINK_HAS_SRT)
+    SRTSOCKET socketHandle_ = SRT_INVALID_SOCK;
+    SRTSOCKET listenerSocketHandle_ = SRT_INVALID_SOCK;
+#else
+    int socketHandle_ = -1;
+    int listenerSocketHandle_ = -1;
+#endif
     bool srtInitialized_ = false;
 };
 

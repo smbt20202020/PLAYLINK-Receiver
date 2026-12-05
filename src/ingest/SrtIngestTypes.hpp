@@ -20,8 +20,10 @@ struct SrtIngestConfig {
     int port = 9998;
     int latencyMs = 120;
     int recvTimeoutMs = 500;
+    int connectTimeoutMs = 5000;
     int pbKeyLen = 16; // 0, 16, 24, 32
     std::string passphrase;
+    std::string streamId;
     ReconnectPolicy reconnect;
 };
 

@@ -1,0 +1,24 @@
+{
+  "name": "playlink-receiver",
+  "version-string": "0.5.0",
+  "description": "PLAYLINK professional video receiver",
+  "dependencies": [
+    {
+      "name": "libsrt",
+      "default-features": false
+    },
+    {
+      "name": "zlib"
+    },
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec",
+        "avformat",
+        "swscale",
+        "swresample"
+      ]
+    }
+  ]
+}

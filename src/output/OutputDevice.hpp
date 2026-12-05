@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 
 namespace playlink::output {
@@ -20,6 +21,7 @@ struct VideoFrameView {
     int fpsNum = 60;
     int fpsDen = 1;
     uint64_t pts = 0;
+    int64_t ptsSamples = (std::numeric_limits<int64_t>::min)();
 };
 
 struct OutputStats {

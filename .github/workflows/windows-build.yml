@@ -2,9 +2,10 @@ name: Windows Build & Verify
 
 on:
   push:
-    branches: [ "main", "phase-*" ]
+    branches: [ "main", "phase-*", "playlink/**" ]
   pull_request:
     branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
   build-windows:
@@ -14,17 +15,107 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure CMake
-        run: cmake -B build -A x64
+      - name: Cache vcpkg binary packages
+        uses: actions/cache@v4
+        with:
+          path: vcpkg_cache
+          key: vcpkg-windows-x64-${{ hashFiles('vcpkg.json') }}-${{ hashFiles('.github/workflows/windows-build.yml') }}
+          restore-keys: |
+            vcpkg-windows-x64-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-windows-x64-
 
-      - name: Build Release
-        run: cmake --build build --config Release
+      - name: Configure vcpkg environment
+        shell: pwsh
+        run: |
+          $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $env:VCPKG_ROOT) {
+            throw "VCPKG_INSTALLATION_ROOT is not available on this runner."
+          }
+          $binaryCache = Join-Path $env:GITHUB_WORKSPACE "vcpkg_cache"
+          New-Item -ItemType Directory -Force -Path $binaryCache | Out-Null
+          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VCPKG_DEFAULT_BINARY_CACHE=$binaryCache" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Run Smoke Test
-        run: .\build\Release\PlaylinkReceiver.exe
+      - name: Update vcpkg registry and tool
+        shell: pwsh
+        run: |
+          git -C "$env:VCPKG_ROOT" fetch origin master --depth=1
+          git -C "$env:VCPKG_ROOT" checkout --force FETCH_HEAD
+          & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed." }
 
-      - name: Upload Windows EXE Artifact
+      - name: Configure CMake with native media dependencies
+        run: >
+          cmake -B build -A x64
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DENABLE_SRT=ON
+          -DENABLE_FFMPEG=ON
+
+      - name: Build native transport and decoder modules
+        run: cmake --build build --config Release --parallel
+
+      - name: Run Automated Unit Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Run Development Diagnostics
+        run: .\build\Release\PlaylinkReceiverDiagnostics.exe
+
+      - name: Verify Windows GUI executable
+        shell: pwsh
+        run: |
+          $gui = Join-Path $env:GITHUB_WORKSPACE "build/Release/PlaylinkReceiver.exe"
+          if (-not (Test-Path $gui)) { throw "Windows GUI executable was not produced." }
+          Write-Host "Windows GUI executable found: $gui"
+
+      - name: Stage Windows application and runtime dependencies
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:GITHUB_WORKSPACE "installer/stage"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build/Release/PlaylinkReceiver.exe" $stage
+          $runtimeBin = Join-Path $env:GITHUB_WORKSPACE "build/Release"
+          if (-not (Test-Path $runtimeBin)) { throw "CMake runtime output directory not found: $runtimeBin" }
+          Get-ChildItem $runtimeBin -Filter "*.dll" | Copy-Item -Destination $stage
+          $licenseRoot = Join-Path $env:GITHUB_WORKSPACE "build/vcpkg_installed/x64-windows/share"
+          $licenseDir = Join-Path $stage "licenses"
+          New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+          if (Test-Path $licenseRoot) {
+            Get-ChildItem $licenseRoot -Directory | ForEach-Object {
+              $copyright = Join-Path $_.FullName "copyright"
+              if (Test-Path $copyright) {
+                $safeName = $_.Name -replace '[^A-Za-z0-9._-]', '_'
+                Copy-Item $copyright (Join-Path $licenseDir "$safeName-copyright.txt")
+              }
+            }
+          }
+          Copy-Item "README.md" $stage
+          foreach ($requiredDll in @("avcodec*.dll", "avformat*.dll", "avutil*.dll", "swscale*.dll", "swresample*.dll")) {
+            if (-not (Get-ChildItem $stage -Filter $requiredDll)) {
+              throw "Required FFmpeg runtime library is missing from installer staging: $requiredDll"
+            }
+          }
+
+      - name: Build PLAYLINK Windows installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler was not found." }
+          & $iscc "installer/PLAYLINK-Receiver.iss"
+          if ($LASTEXITCODE -ne 0) { throw "PLAYLINK installer compilation failed." }
+          $setup = Get-ChildItem "installer/output" -Filter "PLAYLINK-Receiver-Setup-*-x64.exe"
+          if (-not $setup) { throw "Installer EXE was not produced." }
+          if ($setup.Length -eq 0) { throw "Installer EXE is empty." }
+          Get-FileHash $setup.FullName -Algorithm SHA256 | Format-List
+
+      - name: Upload Development Harness Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PlaylinkReceiver-Windows-x64
-          path: build/Release/PlaylinkReceiver.exe
+          name: PLAYLINK-Receiver-Windows-x64-Build-and-Installer
+          path: |
+            build/Release/PlaylinkReceiver.exe
+            build/Release/PlaylinkReceiverDiagnostics.exe
+            installer/output/PLAYLINK-Receiver-Setup-*-x64.exe
+          if-no-files-found: error
