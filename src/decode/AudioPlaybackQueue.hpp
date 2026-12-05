@@ -31,6 +31,8 @@ public:
         uint64_t samplesDiscarded = 0;
         uint64_t rejectedBlocks = 0;
         float peakSampleMagnitude = 0.0F;
+        uint64_t maxLateSamples = 0;
+        uint64_t maxOverlapSamples = 0;
     };
 
     AudioPlaybackQueue() = default;
@@ -145,6 +147,9 @@ public:
             const std::size_t available = block.sampleCount - block.offset;
 
             if (blockEnd <= cursor) {
+                const uint64_t lateSamples = static_cast<uint64_t>(cursor) -
+                                             static_cast<uint64_t>(blockEnd);
+                stats_.maxLateSamples = (std::max)(stats_.maxLateSamples, lateSamples);
                 stats_.queuedSamples -= available;
                 stats_.queuedBytes -= available * 2U * sizeof(float);
                 stats_.samplesDiscarded += available;
@@ -169,6 +174,7 @@ public:
             if (blockPts < cursor) {
                 const uint64_t overlap = static_cast<uint64_t>(cursor) -
                                          static_cast<uint64_t>(blockPts);
+                stats_.maxOverlapSamples = (std::max)(stats_.maxOverlapSamples, overlap);
                 const std::size_t trim = static_cast<std::size_t>(
                     (std::min)(overlap, static_cast<uint64_t>(available)));
                 block.offset += trim;
