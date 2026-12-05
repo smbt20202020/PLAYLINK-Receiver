@@ -170,6 +170,7 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
         bool audioOutputActive = false;
         bool audioOutputAttempted = false;
         bool audioDiagnosticsReported = false;
+        bool videoDiagnosticsReported = false;
         auto audioOutputStartedAt = std::chrono::steady_clock::time_point{};
         bool ndiActive = false;
         bool sdiActive = false;
@@ -262,11 +263,20 @@ void ReceiverWorker::Run(ingest::SrtIngestConfig config, ReceiverOutputConfig ou
                 report("Audio diagnostics after 2 seconds: WASAPI active; aligned samples rendered=" +
                        std::to_string(audioStats.samplesRead) +
                        ", timestamp-discarded=" + std::to_string(audioStats.samplesDiscarded) +
+                       ", max-late=" + std::to_string(audioStats.maxLateSamples) +
+                       ", max-overlap=" + std::to_string(audioStats.maxOverlapSamples) +
                        ", queued=" + std::to_string(audioStats.queuedSamples) +
                        ", peak PCM level=" + std::to_string(audioStats.peakSampleMagnitude) + ".");
                 audioDiagnosticsReported = true;
             }
             if (pipeline.ReadNextMediaFrame(frame, audioFrame, isAudioFrame, error)) {
+                if (!isAudioFrame && !videoDiagnosticsReported && !frame.pixels.empty()) {
+                    report("Video decode diagnostics: pixel format=" +
+                           (frame.pixelFormatName.empty() ? std::string("unknown") : frame.pixelFormatName) +
+                           ", color-space=" + std::to_string(frame.colorSpace) +
+                           ", color-range=" + std::to_string(frame.colorRange) + ".");
+                    videoDiagnosticsReported = true;
+                }
                 if (startupPending) {
                     const bool hasMediaFrame = isAudioFrame || !frame.pixels.empty();
                     const std::size_t incomingBytes = isAudioFrame
